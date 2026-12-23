@@ -115,6 +115,18 @@ class ScopeConfig:
     def to_dict(self) -> dict:
         return asdict(self)
 
+    @classmethod
+    def from_dict(cls, d: dict) -> "ScopeConfig":
+        d = dict(d or {})
+        for ch in ("ch1", "ch2"):
+            if isinstance(d.get(ch), dict):
+                d[ch] = ChannelConfig(**d[ch])
+        if isinstance(d.get("trigger"), dict):
+            d["trigger"] = TriggerConfig(**d["trigger"])
+        cfg = cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
+        cfg.validate()
+        return cfg
+
 
 @dataclass
 class LogicConfig:
@@ -143,3 +155,10 @@ class LogicConfig:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+def logic_from_dict(d: dict) -> LogicConfig:
+    cfg = LogicConfig(**{k: v for k, v in dict(d or {}).items()
+                         if k in LogicConfig.__dataclass_fields__})
+    cfg.validate()
+    return cfg

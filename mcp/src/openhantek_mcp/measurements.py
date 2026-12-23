@@ -28,7 +28,8 @@ def _crossings(t: np.ndarray, v: np.ndarray, level: float, rising: bool,
     return np.asarray(out)
 
 
-def measure_channel(t: np.ndarray, v: np.ndarray) -> dict:
+def measure_channel(t: np.ndarray, v: np.ndarray, full_scale_v: float | None = None,
+                    probe_attenuation: float = 1.0) -> dict:
     """Vpp/Vmax/Vmin/DC/AC/RMS/frequency/period/duty/rise/fall for one channel."""
     v = np.asarray(v, dtype=float)
     t = np.asarray(t, dtype=float)
@@ -46,7 +47,27 @@ def measure_channel(t: np.ndarray, v: np.ndarray) -> dict:
         "duty_cycle": None,
         "rise_time_s": None,
         "fall_time_s": None,
+        "clipping_fraction": 0.0,
+        "overrange": False,
+        "warnings": [],
     }
+    if full_scale_v:
+        # samples pinned at/near the screen rails mean the real signal may
+        # exceed the selected range; the front end itself saturates at
+        # +-5 V at the BNC (times probe attenuation at the tip).
+        rail = 0.99 * full_scale_v
+        out["clipping_fraction"] = float(np.mean(np.abs(v) >= rail))
+        input_limit = 5.0 * probe_attenuation
+        out["overrange"] = bool(np.max(np.abs(v)) >= 0.99 * input_limit)
+        if out["clipping_fraction"] > 0.001:
+            out["warnings"].append(
+                f"{out['clipping_fraction']:.1%} of samples at the range rail: "
+                "signal is clipping, increase V/div")
+        if out["overrange"]:
+            out["warnings"].append(
+                f"signal reaches the +-5 V front-end limit "
+                f"(x{probe_attenuation:g} probe = +-{input_limit:g} V at tip): "
+                "measurements are unreliable, use a higher-attenuation probe")
     mid = (out["vmax"] + out["vmin"]) / 2.0
     hyst = 0.1 * out["vpp"]
     rising = _crossings(t, v, mid, True, hyst)

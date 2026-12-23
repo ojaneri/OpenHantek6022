@@ -18,11 +18,11 @@ def simulate_scope(cfg: ScopeConfig, phase: float = 0.0) -> dict[str, np.ndarray
     rng = np.random.default_rng(6022)
     out: dict[str, np.ndarray] = {"time_s": t}
     if cfg.ch1.enabled:
-        amp = 0.6 * cfg.ch1.full_scale_v
+        amp = 2.4  # fixed volts at the tip, independent of V/div (like real HW)
         v = amp * np.sin(2 * np.pi * f * t + phase) + 0.01 * amp * rng.standard_normal(n)
         out["ch1_v"] = v + cfg.ch1.offset_v
     if cfg.ch2.enabled:
-        amp = 0.5 * cfg.ch2.full_scale_v
+        amp = 2.0
         v = amp * np.sign(np.sin(2 * np.pi * f * t + phase - np.pi / 3))
         out["ch2_v"] = v + cfg.ch2.offset_v
     return out

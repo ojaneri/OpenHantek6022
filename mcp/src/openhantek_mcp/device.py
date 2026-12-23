@@ -24,8 +24,10 @@ from pathlib import Path
 
 import numpy as np
 
+from . import doctor as doctor_mod
 from . import measurements as meas
 from . import render, simulator
+from .profiles import ProfileStore
 from .config import LogicConfig, ScopeConfig
 
 BACKENDS = ("simulator", "sigrok", "hantek6022")
@@ -192,7 +194,10 @@ class DeviceManager:
         out_dir.mkdir(parents=True, exist_ok=True)
         if kind == "scope":
             data, meta = self._acquire_scope()
-            m = {ch: meas.measure_channel(data["time_s"], data[f"{ch}_v"])
+            m = {ch: meas.measure_channel(
+                     data["time_s"], data[f"{ch}_v"],
+                     full_scale_v=getattr(self.scope, ch).full_scale_v,
+                     probe_attenuation=getattr(self.scope, ch).probe_attenuation)
                  for ch in ("ch1", "ch2") if f"{ch}_v" in data}
             if "ch1_v" in data and "ch2_v" in data:
                 m["phase_ch2_vs_ch1_deg"] = meas.phase_deg(
@@ -332,6 +337,117 @@ class DeviceManager:
             if i < raw.shape[1]:
                 data[f"d{c}"] = raw[:, i].astype(np.uint8)
         return data, {"source": "sigrok fx2lafw", "raw_csv": str(raw_csv.resolve())}
+
+
+    # -- autoset / trigger waiting / preview / profiles / doctor --------
+    def autoset(self) -> dict:
+        """Fit V/div (~70% of screen), trigger level (50% Vpp) and sample
+        rate (~5 periods per record) to the signal currently present."""
+        from .config import SAMPLE_RATES, TIME_PER_DIV, VOLTS_PER_DIV
+        self._require_connected()
+        data, _ = self._acquire_scope()
+        basis = {}
+        for ch in ("ch1", "ch2"):
+            cfg = getattr(self.scope, ch)
+            if not cfg.enabled or f"{ch}_v" not in data:
+                continue
+            m = meas.measure_channel(data["time_s"], data[f"{ch}_v"])
+            basis[ch] = m
+            need = m["vpp"] / (0.70 * 8) / cfg.probe_attenuation
+            vdiv = next((v for v in VOLTS_PER_DIV if v >= need), VOLTS_PER_DIV[-1])
+            self.set_channel(ch, volts_per_div=vdiv)
+        src = self.scope.trigger.source
+        if src in basis:
+            m = basis[src]
+            self.set_trigger(level_v=(m["vmax"] + m["vmin"]) / 2.0)
+            freq = m.get("frequency_hz")
+            if freq:
+                want_rate = self.scope.record_length * freq / 5.0
+                rates = [r for r in SAMPLE_RATES
+                         if not (self.scope.ch1.enabled and self.scope.ch2.enabled)
+                         or r <= 15_000_000]
+                rate = min(rates, key=lambda r: abs(r - want_rate))
+                duration = self.scope.record_length / rate
+                tdiv = min(TIME_PER_DIV, key=lambda x: abs(x - duration / 10))
+                self.set_scope(sample_rate=int(rate), time_per_div=tdiv)
+        return {"config": self.get_config(), "basis": basis}
+
+    def wait_trigger(self, timeout_s: float = 10.0, poll_s: float = 0.05,
+                     label: str = "") -> dict:
+        """Wait until the trigger condition occurs, then capture.
+        Returns {triggered: bool, ...}; on timeout nothing is captured."""
+        self._require_connected()
+        deadline = time.time() + max(0.0, timeout_s)
+        src = f"{self.scope.trigger.source}_v"
+        attempts = 0
+        while True:
+            attempts += 1
+            data, _ = self._acquire_scope()
+            if src in data and simulator.find_trigger(
+                    data["time_s"], data[src], self.scope.trigger.level_v,
+                    self.scope.trigger.edge, 0.0) is not None:
+                result = self.capture(kind="scope", label=label)
+                return {"triggered": True, "attempts": attempts, "capture": result}
+            if time.time() >= deadline:
+                return {"triggered": False, "attempts": attempts,
+                        "timeout_s": timeout_s}
+            time.sleep(max(0.0, poll_s))
+
+    def force_trigger(self, label: str = "") -> dict:
+        """Capture immediately, regardless of the trigger condition."""
+        result = self.capture(kind="scope", label=label)
+        result["meta"]["forced"] = True
+        return result
+
+    def waveform_preview(self, points: int = 200, kind: str = "scope") -> dict:
+        """Downsampled waveform as JSON lists (min/max preserving buckets
+        for scope, stride for logic), for agents that cannot see images."""
+        if self.last_capture is None or self.last_capture["kind"] != kind:
+            self.capture(kind=kind)
+        csv_path = Path(self.last_capture["files"]["csv"])
+        data = np.genfromtxt(csv_path, delimiter=",", names=True)
+        names = list(data.dtype.names)
+        n = len(data[names[0]])
+        points = max(10, min(int(points), 5000))
+        out: dict = {"capture_id": self.last_capture["id"], "samples": int(n),
+                     "points": min(points, n)}
+        if n <= points:
+            idx = np.arange(n)
+            for name in names:
+                out[name] = [round(float(x), 6) for x in np.atleast_1d(data[name])]
+            return out
+        buckets = np.array_split(np.arange(n), points)
+        out["time_s"] = [round(float(data["time_s"][b[len(b) // 2]]), 9) for b in buckets]
+        for name in names[1:]:
+            col = np.atleast_1d(data[name]).astype(float)
+            if kind == "scope":
+                out[name] = [round(float(col[b][np.argmax(np.abs(col[b]))]), 6)
+                             for b in buckets]
+            else:
+                out[name] = [int(col[b[len(b) // 2]]) for b in buckets]
+        return out
+
+    def _profiles(self) -> ProfileStore:
+        return ProfileStore(self.capture_dir / "profiles.json")
+
+    def profile_save(self, name: str) -> dict:
+        return self._profiles().save(
+            name, {"scope": self.scope.to_dict(), "logic": self.logic.to_dict(),
+                   "backend": self.backend})
+
+    def profile_load(self, name: str) -> dict:
+        from .config import ScopeConfig, logic_from_dict
+        saved = self._profiles().load(name)
+        with self._lock:
+            self.scope = ScopeConfig.from_dict(saved.get("scope", {}))
+            self.logic = logic_from_dict(saved.get("logic", {}))
+        return {"loaded": name, "config": self.get_config()}
+
+    def profile_list(self) -> dict:
+        return {"profiles": self._profiles().list()}
+
+    def doctor(self) -> dict:
+        return doctor_mod.diagnose(self.sigrok_cli, self.backend)
 
     # -- experiments ------------------------------------------------------
     def experiment_run(self, steps: list[dict], label: str = "experiment") -> dict:

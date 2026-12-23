@@ -69,3 +69,49 @@ class TestSimulatorFlow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFrontA(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dev = DeviceManager(backend="simulator", capture_dir=self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_autoset_wait_force_preview(self):
+        out = self.dev.autoset()
+        self.assertIn("ch1", out["basis"])
+        # simulator sine Vpp ~4.9 V at 1x probe -> V/div must cover it at ~70%
+        self.assertGreaterEqual(self.dev.scope.ch1.volts_per_div, 1.0)
+        self.assertAlmostEqual(self.dev.scope.trigger.level_v, 0.0, delta=0.2)
+        waited = self.dev.wait_trigger(timeout_s=2.0)
+        self.assertTrue(waited["triggered"])
+        self.dev.set_trigger(level_v=100.0)  # never reached
+        timed_out = self.dev.wait_trigger(timeout_s=0.2, poll_s=0.01)
+        self.assertFalse(timed_out["triggered"])
+        forced = self.dev.force_trigger()
+        self.assertTrue(forced["meta"]["forced"])
+        preview = self.dev.waveform_preview(points=100)
+        self.assertEqual(len(preview["time_s"]), 100)
+        self.assertEqual(len(preview["ch1_v"]), 100)
+
+    def test_clipping_and_profiles_and_doctor(self):
+        self.dev.set_channel("ch1", volts_per_div=0.02)  # tiny range -> clipping
+        result = self.dev.capture(kind="scope")
+        m = result["measurements"]["ch1"]
+        self.assertGreater(m["clipping_fraction"], 0.1)
+        self.assertTrue(m["warnings"])
+        self.dev.profile_save("bench-a")
+        self.assertEqual(self.dev.profile_list()["profiles"], ["bench-a"])
+        self.dev.set_channel("ch1", volts_per_div=5.0)
+        self.dev.profile_load("bench-a")
+        self.assertEqual(self.dev.scope.ch1.volts_per_div, 0.02)
+        from openhantek_mcp import doctor as doc
+        ids = doc.parse_usb_ids("Bus 001 Device 002: ID 04b4:602a Cypress")
+        self.assertEqual(ids, ["04b4:602a"])
+        scan = doc.parse_sigrok_scan("fx2lafw - sigrok FX2 LA (16ch) with 16 channels")
+        self.assertEqual(scan["logic_channels"], 16)
+        self.assertTrue(doc.infer_switch(ids, scan).startswith("H"))
+        report = self.dev.doctor()
+        self.assertIn("guidance", report)

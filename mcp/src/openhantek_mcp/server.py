@@ -199,6 +199,59 @@ def experiment_run(steps_json: str, label: str = "experiment") -> str:
     return _json(dev.experiment_run(steps, label=label))
 
 
+@mcp.tool()
+def autoset() -> str:
+    """Fit V/div (~70% of screen), trigger level (50% of Vpp) and sample
+    rate (~5 periods per record) to the signal currently present."""
+    return _json(dev.autoset())
+
+
+@mcp.tool()
+def wait_trigger(timeout_s: float = 10.0, label: str = "") -> str:
+    """Wait for the trigger condition (source/level/edge from set_trigger),
+    then capture. Returns triggered=false on timeout, capturing nothing."""
+    return _json(dev.wait_trigger(timeout_s=timeout_s, label=label))
+
+
+@mcp.tool()
+def force_trigger(label: str = "") -> str:
+    """Capture immediately, regardless of the trigger condition."""
+    return _json(dev.force_trigger(label=label))
+
+
+@mcp.tool()
+def get_waveform_preview(points: int = 200, kind: str = "scope") -> str:
+    """Downsampled waveform (<=points, peak-preserving) as JSON lists, so
+    the agent can inspect the signal without the full CSV or the image."""
+    return _json(dev.waveform_preview(points=points, kind=kind))
+
+
+@mcp.tool()
+def profile_save(name: str) -> str:
+    """Save the current scope+logic configuration under a name."""
+    return _json(dev.profile_save(name))
+
+
+@mcp.tool()
+def profile_load(name: str) -> str:
+    """Load a named configuration profile saved with profile_save."""
+    return _json(dev.profile_load(name))
+
+
+@mcp.tool()
+def profile_list() -> str:
+    """List saved configuration profiles."""
+    return _json(dev.profile_list())
+
+
+@mcp.tool()
+def doctor() -> str:
+    """Diagnose the setup: sigrok-cli presence/version, USB IDs seen,
+    inferred H/P switch position, logic channel count, and next steps."""
+    return _json(dev.doctor())
+
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="openhantek-mcp")
     parser.add_argument("--transport", default="stdio",
