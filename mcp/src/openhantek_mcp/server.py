@@ -190,7 +190,11 @@ def experiment_run(steps_json: str, label: str = "experiment") -> str:
      {"capture":{"kind":"scope","label":"before"}},
      {"set_cal_output":10000}, ...] -- supported steps: set_scope,
     set_channel, set_trigger, set_logic, capture, measure, wait_s,
-    start, stop, and {"repeat":n,"steps":[...]}."""
+    start, stop, autoset, trend, {"repeat":n,"steps":[...]},
+    {"sweep":{"parameter":"cal_output_hz","values":[100,1000],
+    "steps":[...]}}, and {"assert":{"measurement":"ch1.frequency_hz",
+    "approx":1000,"tol":50}} (or min/max/equals). Returns the manifest
+    with per-assert pass/fail and a Markdown report path."""
     steps = json.loads(steps_json)
     # allow the friendlier set_cal_output step name
     for step in steps if isinstance(steps, list) else []:
@@ -249,6 +253,16 @@ def doctor() -> str:
     """Diagnose the setup: sigrok-cli presence/version, USB IDs seen,
     inferred H/P switch position, logic channel count, and next steps."""
     return _json(dev.doctor())
+
+
+
+@mcp.tool()
+def trend_capture(duration_s: float = 60.0, window_s: float = 1.0,
+                  label: str = "trend") -> str:
+    """Long acquisition as per-window statistics (min/max/mean/RMS/Vpp/
+    frequency) streamed to CSV; flat memory for long experiments."""
+    return _json(dev.trend_capture(duration_s=duration_s, window_s=window_s,
+                                   label=label))
 
 
 

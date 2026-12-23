@@ -115,3 +115,35 @@ class TestFrontA(unittest.TestCase):
         self.assertTrue(doc.infer_switch(ids, scan).startswith("H"))
         report = self.dev.doctor()
         self.assertIn("guidance", report)
+
+
+class TestFrontD(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dev = DeviceManager(backend="simulator", capture_dir=self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_sweep_assert_report(self):
+        manifest = self.dev.experiment_run([
+            {"sweep": {"parameter": "cal_output_hz", "values": [500, 1000],
+                       "steps": [{"capture": {"kind": "scope", "label": "sw"}},
+                                 {"assert": {"measurement": "ch1.vpp",
+                                             "min": 4.0, "max": 5.5}}]}},
+            {"assert": {"measurement": "ch1.frequency_hz", "approx": 1000, "tol": 50}},
+            {"assert": {"measurement": "ch1.vpp", "min": 99}},  # must fail
+        ], label="sweep-test")
+        self.assertFalse(manifest["passed"])  # last assert fails on purpose
+        self.assertEqual(len(manifest["asserts"]), 4)
+        self.assertTrue(manifest["asserts"][0]["passed"])
+        report = Path(manifest["report_file"]).read_text()
+        self.assertIn("## Captures", report)
+        self.assertIn("## Asserts", report)
+
+    def test_trend(self):
+        out = self.dev.trend_capture(duration_s=3, window_s=1, realtime=False)
+        self.assertEqual(out["windows"], 3)
+        rows = Path(out["files"]["csv"]).read_text().strip().splitlines()
+        self.assertEqual(len(rows), 4)  # header + 3 windows
+        self.assertIn("ch1_vpp", rows[0])

@@ -449,12 +449,126 @@ class DeviceManager:
     def doctor(self) -> dict:
         return doctor_mod.diagnose(self.sigrok_cli, self.backend)
 
+
+    # -- trend (long acquisition statistics) -----------------------------
+    def trend_capture(self, duration_s: float = 60.0, window_s: float = 1.0,
+                      label: str = "trend", realtime: bool = True) -> dict:
+        """Long acquisition as per-window statistics (min/max/mean/RMS/Vpp/
+        frequency per channel) streamed to CSV; memory stays flat no
+        matter how long it runs."""
+        self._require_connected()
+        if duration_s <= 0 or window_s <= 0 or window_s > duration_s:
+            raise DeviceError("need 0 < window_s <= duration_s")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        out_dir = self.capture_dir / f"{stamp}-trend-{label}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        csv_path = out_dir / "trend.csv"
+        windows = int(duration_s // window_s)
+        rows = []
+        start = time.time()
+        with csv_path.open("w", newline="") as fh:
+            writer = None
+            for i in range(windows):
+                t0 = time.time()
+                data, _ = self._acquire_scope()
+                row: dict = {"window": i, "t_offset_s": round(i * window_s, 6),
+                             "timestamp": datetime.now().astimezone().isoformat()}
+                for ch in ("ch1", "ch2"):
+                    if f"{ch}_v" in data:
+                        m = meas.measure_channel(data["time_s"], data[f"{ch}_v"])
+                        for key in ("vmin", "vmax", "vavg_dc", "vrms", "vpp",
+                                    "frequency_hz"):
+                            row[f"{ch}_{key}"] = m[key]
+                if writer is None:
+                    writer = csv.DictWriter(fh, fieldnames=list(row))
+                    writer.writeheader()
+                writer.writerow(row)
+                fh.flush()
+                rows.append(row)
+                if realtime:
+                    elapsed = time.time() - t0
+                    if elapsed < window_s and i < windows - 1:
+                        time.sleep(window_s - elapsed)
+        summary = {"id": out_dir.name, "kind": "trend", "windows": windows,
+                   "duration_s": duration_s, "window_s": window_s,
+                   "elapsed_s": time.time() - start,
+                   "files": {"csv": str(csv_path.resolve())},
+                   "first": rows[0] if rows else None,
+                   "last": rows[-1] if rows else None}
+        (out_dir / "capture.json").write_text(json.dumps(
+            {**summary, "config": self.scope.to_dict()}, indent=2, default=str))
+        return summary
+
+    def _set_parameter(self, path: str, value) -> None:
+        """Set one dotted config parameter, e.g. cal_output_hz,
+        trigger.level_v, ch1.volts_per_div, logic.sample_rate."""
+        parts = path.split(".")
+        if len(parts) == 1:
+            self.set_scope(**{parts[0]: value})
+        elif parts[0] in ("ch1", "ch2") and len(parts) == 2:
+            self.set_channel(parts[0], **{parts[1]: value})
+        elif parts[0] == "trigger" and len(parts) == 2:
+            self.set_trigger(**{parts[1]: value})
+        elif parts[0] == "logic" and len(parts) == 2:
+            self.set_logic(**{parts[1]: value})
+        elif parts[0] == "scope" and len(parts) == 2:
+            self.set_scope(**{parts[1]: value})
+        else:
+            raise DeviceError(f"unknown sweep parameter path: {path}")
+
+    def _check_assert(self, spec: dict) -> dict:
+        """Evaluate {measurement: 'ch1.frequency_hz', min/max/equals}
+        against the last capture. Never raises; returns pass/fail."""
+        path = spec.get("measurement", "")
+        value = (self.last_capture or {}).get("measurements", {})
+        for part in path.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        ok = value is not None
+        if ok and "min" in spec:
+            ok = ok and value >= spec["min"]
+        if ok and "max" in spec:
+            ok = ok and value <= spec["max"]
+        if ok and "equals" in spec:
+            ok = ok and value == spec["equals"]
+        if ok and "approx" in spec:
+            ok = ok and abs(value - spec["approx"]) <= spec.get("tol", 0.0)
+        return {"measurement": path, "value": value, "spec": spec, "passed": bool(ok)}
+
+
+    @staticmethod
+    def _experiment_report(manifest: dict) -> str:
+        lines = [f"# Experiment {manifest['id']}", "",
+                 f"- Passed: **{manifest.get('passed')}**",
+                 f"- Duration: {manifest['finished'] - manifest['started']:.2f} s",
+                 f"- Steps recorded: {len(manifest['results'])}", ""]
+        captures = [r["capture"] for r in manifest["results"] if "capture" in r]
+        if captures:
+            lines += ["## Captures", "",
+                      "| id | kind | samples | measurements | csv |",
+                      "|---|---|---|---|---|"]
+            for c in captures:
+                meas_txt = "; ".join(
+                    f"{ch} Vpp={m['vpp']:.4g} f={m.get('frequency_hz')}"
+                    for ch, m in c["measurements"].items()
+                    if isinstance(m, dict) and "vpp" in m)
+                lines.append(f"| {c['id']} | {c['kind']} | {c['samples']} | "
+                             f"{meas_txt} | {c['files']['csv']} |")
+            lines.append("")
+        if manifest.get("asserts"):
+            lines += ["## Asserts", "", "| measurement | value | spec | passed |",
+                      "|---|---|---|---|"]
+            for a in manifest["asserts"]:
+                lines.append(f"| {a['measurement']} | {a['value']} | "
+                             f"{json.dumps(a['spec'])} | {a['passed']} |")
+            lines.append("")
+        return "\n".join(lines) + "\n"
+
     # -- experiments ------------------------------------------------------
     def experiment_run(self, steps: list[dict], label: str = "experiment") -> dict:
         """Run a declarative sequence: [{set:{...}}, {capture:{kind,label}},
         {measure:{}}, {wait_s:1}, {repeat:n, steps:[...]}]. Returns a manifest."""
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        manifest: dict = {"id": f"{stamp}-{label}", "started": time.time(), "results": []}
+        manifest: dict = {"id": f"{stamp}-{label}", "started": time.time(), "results": [], "asserts": []}
 
         def run(step_list: list[dict]) -> None:
             for step in step_list:
@@ -479,6 +593,22 @@ class DeviceManager:
                 elif "wait_s" in step:
                     time.sleep(min(float(step["wait_s"]), 3600.0))
                     manifest["results"].append({"wait_s": step["wait_s"]})
+                elif "sweep" in step:
+                    spec = step["sweep"]
+                    for value in spec["values"]:
+                        self._set_parameter(spec["parameter"], value)
+                        manifest["results"].append(
+                            {"sweep": {spec["parameter"]: value}})
+                        run(spec.get("steps", [{"capture": {"kind": "scope"}}]))
+                elif "assert" in step:
+                    check = self._check_assert(step["assert"])
+                    manifest["asserts"].append(check)
+                    manifest["results"].append({"assert": check})
+                elif "trend" in step:
+                    manifest["results"].append(
+                        {"trend": self.trend_capture(**(step["trend"] or {}))})
+                elif "autoset" in step:
+                    manifest["results"].append({"autoset": self.autoset()})
                 elif "start" in step:
                     manifest["results"].append({"start": self.start()})
                 elif "stop" in step:
@@ -488,6 +618,12 @@ class DeviceManager:
 
         run(steps)
         manifest["finished"] = time.time()
+        manifest["passed"] = all(a["passed"] for a in manifest["asserts"])
+        report = self._experiment_report(manifest)
+        report_path = self.capture_dir / f"{manifest['id']}-report.md"
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(report)
+        manifest["report_file"] = str(report_path.resolve())
         out = self.capture_dir / f"{manifest['id']}-manifest.json"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(manifest, indent=2, default=str))
