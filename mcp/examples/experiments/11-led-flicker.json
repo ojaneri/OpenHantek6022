@@ -1,0 +1,45 @@
+{
+  "meta": {
+    "id": "11-led-flicker",
+    "title": "LED flicker",
+    "purpose": "Measure LED/lighting flicker frequency and modulation depth via a photodiode or a small solar cell into CH1 (or across the LED driver output).",
+    "wiring": "Photodiode/solar cell facing the lamp, CH1 across it (add load resistor to set level), or CH1 on LED string via 10x if within range.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node.",
+    "expected_results": "Flicker freq (100/120 Hz mains-related or PWM kHz) and Vpp/mean = modulation depth. High depth at low freq = visible flicker risk.",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 0.5,
+        "probe_attenuation": 1
+      }
+    },
+    {
+      "set_scope": {
+        "sample_rate": 100000,
+        "record_length": 100000
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 0.2,
+        "edge": "rising",
+        "mode": "auto"
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "flicker"
+      }
+    },
+    {
+      "measure": {}
+    }
+  ]
+}

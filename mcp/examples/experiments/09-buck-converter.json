@@ -1,0 +1,51 @@
+{
+  "meta": {
+    "id": "09-buck-converter",
+    "title": "Buck converter ripple/frequency/efficiency",
+    "purpose": "Characterize a buck module: switching frequency, output ripple, and efficiency vs load. Load sweep is manual: change the load resistor/electronic load between runs and label each run.",
+    "wiring": "CH1 on output (ripple, small V/div, 10x), CH2 on switch node only if it stays within +-50 V with 10x and ground is circuit ground. Input/output V and I from bench meters or template 04 for efficiency = Pout/Pin.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node. Never probe a non-isolated mains buck's primary side.",
+    "expected_results": "Switching freq per datasheet, ripple tens of mV, efficiency curve vs load from your manual points.",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 0.1,
+        "probe_attenuation": 10
+      }
+    },
+    {
+      "set_scope": {
+        "sample_rate": 10000000,
+        "record_length": 50000
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 0.0,
+        "edge": "rising",
+        "mode": "auto"
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "buck-ripple-load-EDIT-ME"
+      }
+    },
+    {
+      "measure": {}
+    },
+    {
+      "assert": {
+        "measurement": "ch1.vpp",
+        "max": 1.0
+      }
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "meta": {
+    "id": "19-encoder-quadrature",
+    "title": "Rotary encoder quadrature (logic)",
+    "purpose": "Capture encoder A/B (and button) to verify quadrature order, direction and counts per detent; bounce shows as extra transitions.",
+    "wiring": "H/P switch to P. D0=A D1=B D2=button, common GND, pull-ups as in circuit. Rotate slowly one detent at a time, then fast.",
+    "safety": "Logic levels only. Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node.",
+    "expected_results": "logic.csv/VCD: A leads B in one direction, B leads A in the other; transitions per detent constant; extra reversals = bounce/noise.",
+    "simulator_runnable": false,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_logic": {
+        "sample_rate": 1000000,
+        "channels": [
+          0,
+          1,
+          2
+        ],
+        "channel_names": {
+          "0": "A",
+          "1": "B",
+          "2": "BTN"
+        },
+        "record_length": 1000000,
+        "trigger_channel": 0,
+        "trigger_edge": "either",
+        "pretrigger_fraction": 0.1
+      }
+    },
+    {
+      "capture": {
+        "kind": "logic",
+        "label": "encoder"
+      }
+    }
+  ]
+}

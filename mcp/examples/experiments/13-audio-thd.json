@@ -1,0 +1,45 @@
+{
+  "meta": {
+    "id": "13-audio-thd",
+    "title": "Audio THD / clipping",
+    "purpose": "FFT/THD of an audio source or amplifier output and the onset of clipping as level rises.",
+    "wiring": "CH1 on line/headphone output (or amp output via divider/10x within +-50 V), ground to audio ground. Play a 1 kHz sine.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node. Speaker outputs of bridged amps are not ground-referenced: do not clip probe ground to either terminal.",
+    "expected_results": "Spectrum dominant at 1 kHz, THD from spectrum tool; flat-topped waveform + rising THD/clipping_fraction = clipping.",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 1.0,
+        "probe_attenuation": 1
+      }
+    },
+    {
+      "set_scope": {
+        "sample_rate": 1000000,
+        "record_length": 100000
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 0.0,
+        "edge": "rising",
+        "mode": "auto"
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "audio-1khz"
+      }
+    },
+    {
+      "measure": {}
+    }
+  ]
+}

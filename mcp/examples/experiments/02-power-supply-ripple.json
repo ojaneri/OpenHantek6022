@@ -1,0 +1,51 @@
+{
+  "meta": {
+    "id": "02-power-supply-ripple",
+    "title": "5 V USB power-supply ripple",
+    "purpose": "Measure output ripple (Vpp) and switching frequency of a 5 V USB supply/charger under its normal load.",
+    "wiring": "CH1 (10x probe, AC-coupled if the HW mod is present, else DC at 50-100 mV/div with offset) across the 5 V output, short ground spring. Load connected as in real use.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node. Do not open mains chargers; measure only the low-voltage output.",
+    "expected_results": "Ripple Vpp in the tens of mV for a decent supply; switching tone typically 50-150 kHz in spectrum/measure. Edit the assert limit to your spec.",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 0.05,
+        "probe_attenuation": 10
+      }
+    },
+    {
+      "set_scope": {
+        "sample_rate": 10000000,
+        "record_length": 50000
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 0.0,
+        "edge": "rising",
+        "mode": "auto"
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "ripple"
+      }
+    },
+    {
+      "measure": {}
+    },
+    {
+      "assert": {
+        "measurement": "ch1.vpp",
+        "max": 1.0
+      }
+    }
+  ]
+}

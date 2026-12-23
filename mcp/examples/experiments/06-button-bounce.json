@@ -1,0 +1,42 @@
+{
+  "meta": {
+    "id": "06-button-bounce",
+    "title": "Button/switch bounce",
+    "purpose": "Measure contact bounce duration on a push-button or relay contact with a single capture.",
+    "wiring": "CH1 on the button node (with its pull-up/down as in circuit), ground to board GND. Press the button after arming.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node.",
+    "expected_results": "Burst of edges over ~1-20 ms in screen.png; use the CSV to measure first-to-last transition. Debounce time must exceed it.",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 1.0,
+        "probe_attenuation": 1
+      }
+    },
+    {
+      "set_scope": {
+        "sample_rate": 1000000,
+        "record_length": 100000
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 1.65,
+        "edge": "falling",
+        "mode": "single"
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "bounce"
+      }
+    }
+  ]
+}

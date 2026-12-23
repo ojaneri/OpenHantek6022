@@ -1,0 +1,51 @@
+{
+  "meta": {
+    "id": "20-noise-emi-grounding",
+    "title": "Noise / EMI / grounding comparison",
+    "purpose": "Compare noise floor and spectrum with long ground lead vs ground spring, and before/after ferrite/shielding changes. Same settings both runs; only the grounding changes.",
+    "wiring": "CH1 tip shorted to its own ground at the measurement point (or on the rail), 10x probe. Run once with long ground lead, once with ground spring, label each.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node.",
+    "expected_results": "Vpp/RMS and spectrum peaks drop with short ground; remaining tones point at switching sources. Assert is an editable noise budget.",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 0.05,
+        "probe_attenuation": 10
+      }
+    },
+    {
+      "set_scope": {
+        "sample_rate": 10000000,
+        "record_length": 100000
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 0.0,
+        "edge": "rising",
+        "mode": "auto"
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "noise-long-ground"
+      }
+    },
+    {
+      "measure": {}
+    },
+    {
+      "assert": {
+        "measurement": "ch1.vpp",
+        "max": 2.0
+      }
+    }
+  ]
+}

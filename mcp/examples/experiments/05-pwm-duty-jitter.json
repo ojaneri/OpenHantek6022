@@ -1,0 +1,54 @@
+{
+  "meta": {
+    "id": "05-pwm-duty-jitter",
+    "title": "PWM duty cycle and jitter",
+    "purpose": "Verify PWM frequency/duty from Arduino/ESP32 and look at edge jitter across repeated captures.",
+    "wiring": "CH1 on the PWM pin, ground to board GND. 1x probe is fine at logic levels.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node.",
+    "expected_results": "Frequency and duty match firmware settings; repeated captures show period spread = jitter (compare period_s across captures).",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 1.0,
+        "probe_attenuation": 1
+      }
+    },
+    {
+      "set_scope": {
+        "sample_rate": 10000000,
+        "record_length": 50000
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 1.65,
+        "edge": "rising",
+        "mode": "auto"
+      }
+    },
+    {
+      "repeat": 5,
+      "steps": [
+        {
+          "capture": {
+            "kind": "scope",
+            "label": "pwm"
+          }
+        },
+        {
+          "assert": {
+            "measurement": "ch1.duty_cycle",
+            "min": 0.05,
+            "max": 0.95
+          }
+        }
+      ]
+    }
+  ]
+}

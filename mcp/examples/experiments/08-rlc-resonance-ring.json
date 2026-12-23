@@ -1,0 +1,46 @@
+{
+  "meta": {
+    "id": "08-rlc-resonance-ring",
+    "title": "RLC resonance / ringing",
+    "purpose": "Excite an LC/RLC tank with a step (cal output edge) and measure ringing frequency and decay (Q), e.g. to size a snubber.",
+    "wiring": "Cal output (or a MOSFET drain via 10x probe, low voltage only) drives the tank; CH1 on the ringing node, short ground spring essential.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node. Ringing can overshoot far above the rail: start with 10x probe and check Vmax before trusting the range.",
+    "expected_results": "Damped sine in screen.png; frequency = resonance, envelope decay gives Q ~ pi * (cycles to 1/e amplitude). Compare before/after snubber.",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 2.0,
+        "probe_attenuation": 10
+      }
+    },
+    {
+      "set_scope": {
+        "cal_output_hz": 1000,
+        "sample_rate": 10000000,
+        "record_length": 50000
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 1.0,
+        "edge": "rising",
+        "mode": "single"
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "ring"
+      }
+    },
+    {
+      "measure": {}
+    }
+  ]
+}

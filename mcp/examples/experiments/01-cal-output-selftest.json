@@ -1,0 +1,57 @@
+{
+  "meta": {
+    "id": "01-cal-output-selftest",
+    "title": "Cal-output self-test (1 kHz)",
+    "purpose": "Validate probe, trigger and measurements against the scope's own 0/2 V 1 kHz calibration output before trusting any other experiment.",
+    "wiring": "CH1 probe tip on the cal-output pin, ground clip on the adjacent ground. Probe 1x (or 10x with matching attenuation setting).",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node.",
+    "expected_results": "CH1: Vpp ~2.0 V, frequency ~1000 Hz, duty ~50%, clean square edges in screen.png.",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 1.0,
+        "probe_attenuation": 1
+      }
+    },
+    {
+      "set_scope": {
+        "cal_output_hz": 1000,
+        "sample_rate": 1000000,
+        "record_length": 20000
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 1.0,
+        "edge": "rising",
+        "mode": "single"
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "cal-1khz"
+      }
+    },
+    {
+      "assert": {
+        "measurement": "ch1.frequency_hz",
+        "approx": 1000,
+        "tol": 50
+      }
+    },
+    {
+      "assert": {
+        "measurement": "ch1.vpp",
+        "min": 1.6,
+        "max": 2.4
+      }
+    }
+  ]
+}

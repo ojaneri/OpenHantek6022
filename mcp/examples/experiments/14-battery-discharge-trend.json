@@ -1,0 +1,49 @@
+{
+  "meta": {
+    "id": "14-battery-discharge-trend",
+    "title": "Battery discharge trend (CC/CV)",
+    "purpose": "Long trend of battery voltage (and shunt current on CH2) during discharge/charge to get capacity and CC/CV knee. Edit duration/window to your run; trend CSV streams, memory stays flat.",
+    "wiring": "CH1 on battery terminals (10x), CH2 on current shunt (template 04). Keep total voltage within probe range; fused leads recommended.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node. Batteries deliver large short-circuit currents: fuse the test leads, no loose clips.",
+    "expected_results": "trend.csv: voltage plateau then knee; integrate current (from CH2/R) over time for Ah. Assert is a low-voltage cutoff check on the final capture.",
+    "simulator_runnable": false,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 2.0,
+        "probe_attenuation": 10
+      }
+    },
+    {
+      "set_channel": {
+        "channel": "ch2",
+        "enabled": true,
+        "volts_per_div": 0.1,
+        "probe_attenuation": 1
+      }
+    },
+    {
+      "trend": {
+        "duration_s": 3600,
+        "window_s": 10,
+        "label": "battery"
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "battery-end"
+      }
+    },
+    {
+      "assert": {
+        "measurement": "ch1.vavg_dc",
+        "min": 3.0
+      }
+    }
+  ]
+}
