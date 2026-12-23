@@ -47,7 +47,8 @@ def device_status() -> str:
 @mcp.tool()
 def device_connect(backend: str = "") -> str:
     """Connect. backend: simulator (dry-run), sigrok (real 6022BL via
-    sigrok-cli: scope in H position, logic in P position)."""
+    sigrok-cli), hantek6022 (direct USB scope, libusb; not yet validated
+    on real hardware)."""
     return _json(dev.connect(backend or None))
 
 
@@ -279,6 +280,38 @@ def decode(protocol: str, mapping_json: str, params_json: str = "{}") -> str:
     Returns transactions and writes decode-<protocol>.json/.csv."""
     return _json(dev.decode(protocol, json.loads(mapping_json),
                             json.loads(params_json)))
+
+
+
+@mcp.tool()
+def calibration_status() -> str:
+    """Loaded calibration (offset/gain per channel and V/div) and whether
+    an OpenHantek calibration .ini was found in the default location."""
+    return _json(dev.calibration_status())
+
+
+@mcp.tool()
+def calibration_load(path: str = "") -> str:
+    """Load an OpenHantek calibration .ini (default: auto-detect in
+    %APPDATA%\\OpenHantek or ~/.config/OpenHantek)."""
+    return _json(dev.calibration_load(path))
+
+
+@mcp.tool()
+def calibrate_offset(inputs_shorted: bool = False,
+                     write_ini_file: bool = False) -> str:
+    """Guided offset calibration at every V/div step. Requires both
+    inputs shorted (inputs_shorted=true). Writes the .ini only when
+    write_ini_file=true; never touches EEPROM."""
+    return _json(dev.calibrate_offset(inputs_shorted=inputs_shorted,
+                                      write_ini_file=write_ini_file))
+
+
+@mcp.tool()
+def write_eeprom(confirm: str = "") -> str:
+    """Write calibration to the scope EEPROM (USB backend only).
+    Guarded: requires confirm='WRITE_EEPROM'."""
+    return _json(dev.write_eeprom(confirm=confirm))
 
 
 

@@ -5,7 +5,8 @@ Backends
 simulator : deterministic synthetic signals (default; CI/dry-run safe)
 sigrok    : logic analyzer (and scope) through a local ``sigrok-cli``
             (fx2lafw for the 6022BL in P position, hantek-6xxx in H position)
-hantek6022: direct USB scope backend (PyHT6022/libusb) -- phase 2, see README
+hantek6022: direct USB scope backend (libusb, open firmware;
+            not yet validated on real hardware, see README)
 
 The manager owns start/stop/single semantics so every backend behaves the
 same from the agent's point of view.
@@ -28,7 +29,9 @@ from . import doctor as doctor_mod
 from . import measurements as meas
 from . import render, simulator
 from . import decoders as decoders_mod
+from .calibration import Calibration, find_ini, load_ini, write_ini
 from .profiles import ProfileStore
+from .sigrok_io import parse_sigrok_csv, scope_args
 from .vcd import write_vcd
 from .config import LogicConfig, ScopeConfig
 
@@ -41,7 +44,7 @@ class DeviceError(RuntimeError):
 
 class DeviceManager:
     def __init__(self, backend: str = "simulator", capture_dir: str | Path = "captures",
-                 sigrok_cli: str = "sigrok-cli"):
+                 sigrok_cli: str = "sigrok-cli", usb_transport=None):
         if backend not in BACKENDS:
             raise DeviceError(f"backend must be one of {BACKENDS}")
         self.backend = backend
@@ -54,6 +57,9 @@ class DeviceManager:
         self.last_capture: dict | None = None
         self._lock = threading.Lock()
         self._phase = 0.0
+        self._usb_transport = usb_transport
+        self._usb = None
+        self.calibration = Calibration()
 
     # -- device ---------------------------------------------------------
     def status(self) -> dict:
@@ -78,9 +84,15 @@ class DeviceManager:
                 "sigrok-cli not found on PATH. Install sigrok (Windows: sigrok-cli "
                 "installer from sigrok.org) or set OPENHANTEK_MCP_SIGROK_CLI.")
         if self.backend == "hantek6022":
-            raise DeviceError(
-                "direct USB scope backend is phase 2 (not in this build). "
-                "Use backend=sigrok for captures today, or simulator for dry-runs.")
+            from .usb_backend import UsbError, UsbScopeBackend
+            try:
+                self._usb = UsbScopeBackend(transport=self._usb_transport,
+                                            calibration=self.calibration)
+                info = self._usb.connect()
+            except UsbError as exc:
+                raise DeviceError(str(exc)) from exc
+            self.connected = True
+            return {**self.status(), **info}
         self.connected = True
         return self.status()
 
@@ -168,6 +180,11 @@ class DeviceManager:
             meta = {"triggered": True, "source": "simulator"}
         elif self.backend == "sigrok":
             data, meta = self._sigrok_scope()
+        elif self.backend == "hantek6022":
+            if self._usb is None:
+                self.connect()
+            self._usb.calibration = self.calibration
+            data, meta = self._usb.capture(cfg)
         else:  # pragma: no cover - guarded in connect()
             raise DeviceError(f"backend {self.backend} cannot acquire yet")
         # software trigger alignment (6022 has no hardware trigger)
@@ -294,27 +311,20 @@ class DeviceManager:
 
     def _sigrok_scope(self) -> tuple[dict[str, np.ndarray], dict]:
         cfg = self.scope
-        chans = ",".join(c.upper() for c in ("ch1", "ch2")
-                         if getattr(cfg, c).enabled)
         tmp = self.capture_dir / ".sigrok-scope.csv"
         tmp.parent.mkdir(parents=True, exist_ok=True)
-        proc = self._run_sigrok([
-            "--driver", "hantek-6xxx", "--channels", chans,
-            "--config", f"samplerate={cfg.sample_rate}",
-            "--samples", str(int(cfg.record_length * 1.5)),
-            "--output-format", "csv", "--output-file", str(tmp)])
+        proc = self._run_sigrok(scope_args(cfg, str(tmp)))
         if proc.returncode != 0 or not tmp.exists():
             raise DeviceError(
                 "sigrok-cli scope capture failed (is the H/P switch in H position "
                 f"and WinUSB installed?): {proc.stderr.strip()[:500]}")
-        raw = np.loadtxt(tmp, delimiter=",", comments=";")
-        if raw.ndim == 1:
-            raw = raw[:, None]
-        data: dict[str, np.ndarray] = {"time_s": np.arange(len(raw)) / cfg.sample_rate}
         enabled = [c for c in ("ch1", "ch2") if getattr(cfg, c).enabled]
+        raw = parse_sigrok_csv(tmp.read_text(errors="replace"), len(enabled))
+        if len(raw) == 0:
+            raise DeviceError("sigrok-cli produced no samples")
+        data: dict[str, np.ndarray] = {"time_s": np.arange(len(raw)) / cfg.sample_rate}
         for i, ch in enumerate(enabled):
-            if i < raw.shape[1]:
-                data[f"{ch}_v"] = raw[:, i] * getattr(cfg, ch).probe_attenuation
+            data[f"{ch}_v"] = raw[:, i] * getattr(cfg, ch).probe_attenuation
         return data, {"triggered": None, "source": "sigrok hantek-6xxx"}
 
     def _acquire_logic(self, out_dir: Path) -> tuple[dict[str, np.ndarray], dict]:
@@ -350,9 +360,10 @@ class DeviceManager:
             raise DeviceError(
                 "sigrok-cli logic capture failed (is the H/P switch in P position, "
                 f"fx2lafw WinUSB installed?): {proc.stderr.strip()[:500]}")
-        raw = np.loadtxt(raw_csv, delimiter=",", comments=";")
-        if raw.ndim == 1:
-            raw = raw[:, None]
+        raw = parse_sigrok_csv(raw_csv.read_text(errors="replace"),
+                               len(cfg.channels))
+        if len(raw) == 0:
+            raise DeviceError("sigrok-cli produced no logic samples")
         data: dict[str, np.ndarray] = {"time_s": np.arange(len(raw)) / cfg.sample_rate}
         for i, c in enumerate(cfg.channels):
             if i < raw.shape[1]:
@@ -500,6 +511,74 @@ class DeviceManager:
                 "count": len(transactions), "transactions": transactions,
                 "files": {"json": str(out_json.resolve()),
                           "csv": str(out_csv.resolve())}}
+
+
+    # -- calibration ------------------------------------------------------
+    def calibration_status(self) -> dict:
+        ini = find_ini()
+        return {"loaded": self.calibration.to_dict(),
+                "ini_found": str(ini) if ini else None}
+
+    def calibration_load(self, path: str = "") -> dict:
+        target = Path(path) if path else find_ini()
+        if target is None or not Path(target).exists():
+            raise DeviceError(
+                "no OpenHantek calibration .ini found (looked in the default "
+                "OpenHantek config dir); pass an explicit path")
+        self.calibration = load_ini(target)
+        return self.calibration_status()
+
+    def calibrate_offset(self, inputs_shorted: bool = False,
+                         write_ini_file: bool = False) -> dict:
+        """Guided offset calibration: with both inputs shorted, measure the
+        mean at every V/div step and store it as the offset correction
+        (ADC counts). Writes the .ini only when asked; never EEPROM."""
+        if not inputs_shorted:
+            raise DeviceError(
+                "short both inputs (or 50 ohm terminators) and call again "
+                "with inputs_shorted=true")
+        self._require_connected()
+        from .calibration import VOLTAGE_SCALE, VDIV_MV
+        saved = self.scope
+        measured = {}
+        try:
+            for mv in VDIV_MV:
+                self.set_channel("ch1", volts_per_div=mv / 1000)
+                if self.scope.ch2.enabled:
+                    self.set_channel("ch2", volts_per_div=mv / 1000)
+                data, _ = self._acquire_scope()
+                for ch_idx, ch in enumerate(("ch1", "ch2")):
+                    if f"{ch}_v" in data:
+                        mean_v = float(np.mean(data[f"{ch}_v"]))
+                        counts = mean_v * VOLTAGE_SCALE[mv] / \
+                            getattr(self.scope, ch).probe_attenuation
+                        self.calibration.offset[(ch_idx, mv)] = round(counts, 2)
+                        measured[f"{ch}/{mv}mV"] = round(counts, 2)
+        finally:
+            with self._lock:
+                self.scope = saved
+        result = {"measured_offset_counts": measured,
+                  "calibration": self.calibration.to_dict()}
+        if write_ini_file:
+            target = find_ini() or (self.capture_dir / "calibration.ini")
+            result["ini_written"] = write_ini(self.calibration, target)
+        return result
+
+    def write_eeprom(self, confirm: str = "") -> dict:
+        """Write calibration bytes to the scope EEPROM. Explicit and
+        guarded: requires confirm='WRITE_EEPROM' and the USB backend."""
+        if confirm != "WRITE_EEPROM":
+            raise DeviceError("refusing: pass confirm='WRITE_EEPROM' to write EEPROM")
+        if self.backend != "hantek6022" or self._usb is None:
+            raise DeviceError("EEPROM write needs backend=hantek6022 connected")
+        # offset/gain bytes in EEPROM layout (see calibration.py); neutral
+        # 0x80 where we have no measured value.
+        from .calibration import VDIV_MV
+        payload = bytes(
+            int(max(0, min(255, round(128 + self.calibration.offset_for(ch, mv)))))
+            for mv in VDIV_MV for ch in (0, 1))
+        self._usb.write_eeprom_calibration(payload)
+        return {"eeprom_written_bytes": len(payload), "offset": 8}
 
     # -- trend (long acquisition statistics) -----------------------------
     def trend_capture(self, duration_s: float = 60.0, window_s: float = 1.0,

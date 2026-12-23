@@ -236,3 +236,80 @@ class TestFrontC(unittest.TestCase):
         out = dev.decode("uart", {"tx": 8}, {"baud": 1000})
         self.assertEqual(out["protocol"], "uart")
         tmp.cleanup()
+
+
+class TestFrontB(unittest.TestCase):
+    def test_calibration_ini_roundtrip_and_conversion(self):
+        from openhantek_mcp.calibration import (Calibration, load_ini,
+                                               write_ini, bytes_to_offset,
+                                               byte_to_gain)
+        tmp = tempfile.TemporaryDirectory()
+        cal = Calibration(offset={(0, 1000): 3.0}, gain={(0, 1000): 1.02})
+        path = Path(tmp.name) / "DSO-6022BE_ABC_calibration.ini"
+        write_ini(cal, path)
+        loaded = load_ini(path)
+        self.assertEqual(loaded.offset_for(0, 1000), 3.0)
+        self.assertEqual(loaded.gain_for(0, 1000), 1.02)
+        # QSettings alternate layout: [offset] ch0\1000mV=
+        alt = Path(tmp.name) / "alt.ini"
+        alt.write_text("[offset]\nch1\\500mV=-2.5\n[gain]\nch1\\500mV=0.99\n")
+        loaded2 = load_ini(alt)
+        self.assertEqual(loaded2.offset_for(1, 500), -2.5)
+        self.assertEqual(bytes_to_offset(0x80, 0x80), 128.0)
+        self.assertEqual(byte_to_gain(0xFF), 1.0)
+        v = cal.counts_to_volts([128 + 3 + 24.75], 0, 1000)
+        self.assertAlmostEqual(float(v[0]), 1.02, places=6)
+        tmp.cleanup()
+
+    def test_usb_backend_fake_transport(self):
+        from openhantek_mcp.usb_backend import (FakeTransport, cal_freq_code,
+                                               parse_intel_hex)
+        self.assertEqual(cal_freq_code(1000), 1)
+        self.assertEqual(cal_freq_code(32), 103)
+        segs = parse_intel_hex(":020000040000FA\n:0400000001020304F2\n:00000001FF\n")
+        self.assertEqual(segs, [(0, b"\x01\x02\x03\x04")])
+        tmp = tempfile.TemporaryDirectory()
+        fake = FakeTransport()
+        dev = DeviceManager(backend="hantek6022", capture_dir=tmp.name,
+                            usb_transport=fake)
+        dev.connect()
+        dev.set_channel("ch2", enabled=True)
+        result = dev.capture(kind="scope")
+        self.assertGreater(result["samples"], 1000)
+        codes = [w[0] for w in fake.writes]
+        for code in (0xE0, 0xE1, 0xE2, 0xE4, 0xE6, 0xE3):
+            self.assertIn(code, codes)
+        with self.assertRaises(Exception):
+            dev.write_eeprom()  # guarded
+        out = dev.write_eeprom(confirm="WRITE_EEPROM")
+        self.assertEqual(out["eeprom_written_bytes"], 16)
+        self.assertTrue(fake.eeprom_writes)
+        tmp.cleanup()
+
+    def test_sigrok_args_and_csv_parsing(self):
+        from openhantek_mcp.config import ScopeConfig
+        from openhantek_mcp.sigrok_io import parse_sigrok_csv, scope_args, vdiv_str
+        self.assertEqual(vdiv_str(0.1), "100mV")
+        self.assertEqual(vdiv_str(2.0), "2V")
+        cfg = ScopeConfig()
+        cfg.ch2.enabled = True
+        args = scope_args(cfg, "out.csv")
+        joined = " ".join(args)
+        self.assertIn("channel_group=CH1:vdiv=1V", joined)
+        self.assertIn("channel_group=CH2:vdiv=1V", joined)
+        text = "; sigrok comment\n; more\n0.000,1.5,-2.5\n0.001,1.6,-2.4\n"
+        arr = parse_sigrok_csv(text, 2)
+        self.assertEqual(arr.shape, (2, 2))
+        self.assertAlmostEqual(arr[0, 0], 1.5)
+        arr2 = parse_sigrok_csv("CH1,CH2\n3,4\n5,6\n", 2)
+        self.assertEqual(arr2.shape, (2, 2))
+
+    def test_calibrate_offset_guided(self):
+        tmp = tempfile.TemporaryDirectory()
+        dev = DeviceManager(backend="simulator", capture_dir=tmp.name)
+        with self.assertRaises(Exception):
+            dev.calibrate_offset()  # inputs not shorted
+        out = dev.calibrate_offset(inputs_shorted=True, write_ini_file=True)
+        self.assertIn("ch1/1000mV", out["measured_offset_counts"])
+        self.assertTrue(Path(out["ini_written"]).exists())
+        tmp.cleanup()
