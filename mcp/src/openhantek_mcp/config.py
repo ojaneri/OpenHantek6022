@@ -151,8 +151,8 @@ class LogicConfig:
             raise ValueError("logic record_length must be between 100 and 100,000,000")
         if self.trigger_channel is not None and not 0 <= self.trigger_channel <= 15:
             raise ValueError("logic trigger_channel must be 0..15 or null")
-        if self.trigger_edge not in ("rising", "falling", "high", "low"):
-            raise ValueError("logic trigger_edge must be rising, falling, high or low")
+        if self.trigger_edge not in ("rising", "falling", "high", "low", "either"):
+            raise ValueError("logic trigger_edge must be rising, falling, high, low or either")
         if not 0.0 <= self.pretrigger_fraction <= 0.9:
             raise ValueError("logic pretrigger_fraction must be between 0 and 0.9")
         for ch, name in (self.channel_names or {}).items():

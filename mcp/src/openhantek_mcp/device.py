@@ -60,6 +60,8 @@ class DeviceManager:
         self._usb_transport = usb_transport
         self._usb = None
         self.calibration = Calibration()
+        self.theme = os.environ.get("OPENHANTEK_MCP_THEME", render.DEFAULT_THEME)
+        render.get_theme(self.theme)  # validate early
 
     # -- device ---------------------------------------------------------
     def status(self) -> dict:
@@ -72,6 +74,7 @@ class DeviceManager:
             "sigrok_cli": shutil.which(self.sigrok_cli),
             "capture_dir": str(self.capture_dir.resolve()),
             "last_capture": (self.last_capture or {}).get("id"),
+            "theme": self.theme,
         }
 
     def connect(self, backend: str | None = None) -> dict:
@@ -202,7 +205,7 @@ class DeviceManager:
                 data["time_s"] = data["time_s"] - data["time_s"][0]
         return data, meta
 
-    def capture(self, kind: str = "scope", label: str = "") -> dict:
+    def capture(self, kind: str = "scope", label: str = "", theme: str = "") -> dict:
         """Capture one record; write CSV + JSON (+PNG) and return a summary."""
         self._require_connected()
         if kind not in ("scope", "logic"):
@@ -222,7 +225,8 @@ class DeviceManager:
                 m["phase_ch2_vs_ch1_deg"] = meas.phase_deg(
                     data["time_s"], data["ch1_v"], data["ch2_v"])
             config = self.scope.to_dict()
-            png = render.render_scope(self.scope, data, str(out_dir / "screen.png"), m)
+            png = render.render_scope(self.scope, data, str(out_dir / "screen.png"), m,
+                                      theme=theme or self.theme)
         else:
             data, meta = self._acquire_logic(out_dir)
             names = {int(k): v for k, v in (self.logic.channel_names or {}).items()}
@@ -231,7 +235,8 @@ class DeviceManager:
                            "duty_cycle": float(np.mean(data[f"d{c}"]))}
                  for c in self.logic.channels if f"d{c}" in data}
             config = self.logic.to_dict()
-            png = render.render_logic(self.logic, data, str(out_dir / "screen.png"))
+            png = render.render_logic(self.logic, data, str(out_dir / "screen.png"),
+                                      theme=theme or self.theme)
             meta["vcd"] = write_vcd(
                 out_dir / "logic.vcd", data["time_s"],
                 {c: data[f"d{c}"] for c in self.logic.channels if f"d{c}" in data},
@@ -244,7 +249,7 @@ class DeviceManager:
             "config": config, "meta": meta, "measurements": m,
             "files": {"csv": str(csv_path.resolve()), "png": str(Path(png).resolve()),
                       "json": str((out_dir / "capture.json").resolve())},
-            "samples": int(len(data["time_s"])),
+            "samples": int(len(data["time_s"])), "theme": theme or self.theme,
         }
         (out_dir / "capture.json").write_text(json.dumps(summary, indent=2, default=str))
         self.last_capture = summary
@@ -265,7 +270,7 @@ class DeviceManager:
             return self.capture(kind="scope")["measurements"]
         return self.last_capture["measurements"]
 
-    def spectrum(self, channel: str = "ch1") -> dict:
+    def spectrum(self, channel: str = "ch1", theme: str = "") -> dict:
         if self.last_capture is None:
             self.capture(kind="scope")
         csv_path = Path(self.last_capture["files"]["csv"])
@@ -279,6 +284,11 @@ class DeviceManager:
         np.savetxt(spec_csv, np.column_stack([spec["_freqs"], spec["_mag_v"]]),
                    delimiter=",", header="frequency_hz,amplitude_v", comments="")
         out["csv"] = str(spec_csv.resolve())
+        spec_png = csv_path.parent / f"spectrum-{channel}.png"
+        render.render_spectrum(spec["_freqs"], spec["_mag_v"], str(spec_png),
+                               channel=channel, theme=theme or self.theme)
+        out["png"] = str(spec_png.resolve())
+        out["theme"] = theme or self.theme
         return out
 
     def list_captures(self, limit: int = 20) -> list[dict]:
@@ -477,6 +487,12 @@ class DeviceManager:
 
     def profile_list(self) -> dict:
         return {"profiles": self._profiles().list()}
+
+
+    def set_theme(self, theme: str) -> dict:
+        render.get_theme(theme)  # raises with the valid list
+        self.theme = theme.lower()
+        return {"theme": self.theme, "themes": sorted(render.THEMES)}
 
     def doctor(self) -> dict:
         return doctor_mod.diagnose(self.sigrok_cli, self.backend)
@@ -694,11 +710,17 @@ class DeviceManager:
         return "\n".join(lines) + "\n"
 
     # -- experiments ------------------------------------------------------
-    def experiment_run(self, steps: list[dict], label: str = "experiment") -> dict:
+    def experiment_run(self, steps, label: str = "experiment") -> dict:
+        # accept a template envelope {"meta": {...}, "steps": [...]} too
+        meta = {}
+        if isinstance(steps, dict):
+            meta = steps.get("meta", {})
+            label = meta.get("id", label) if label == "experiment" else label
+            steps = steps.get("steps", [])
         """Run a declarative sequence: [{set:{...}}, {capture:{kind,label}},
         {measure:{}}, {wait_s:1}, {repeat:n, steps:[...]}]. Returns a manifest."""
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        manifest: dict = {"id": f"{stamp}-{label}", "started": time.time(), "results": [], "asserts": []}
+        manifest: dict = {"id": f"{stamp}-{label}", "meta": meta, "started": time.time(), "results": [], "asserts": []}
 
         def run(step_list: list[dict]) -> None:
             for step in step_list:
@@ -737,6 +759,10 @@ class DeviceManager:
                 elif "trend" in step:
                     manifest["results"].append(
                         {"trend": self.trend_capture(**(step["trend"] or {}))})
+                elif "decode" in step:
+                    kw = step["decode"] or {}
+                    manifest["results"].append({"decode": self.decode(
+                        kw["protocol"], kw.get("mapping", {}), kw.get("params", {}))})
                 elif "autoset" in step:
                     manifest["results"].append({"autoset": self.autoset()})
                 elif "start" in step:
