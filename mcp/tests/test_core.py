@@ -147,3 +147,92 @@ class TestFrontD(unittest.TestCase):
         rows = Path(out["files"]["csv"]).read_text().strip().splitlines()
         self.assertEqual(len(rows), 4)  # header + 3 windows
         self.assertIn("ch1_vpp", rows[0])
+
+
+def _uart_signal(text=b"Hi!", baud=1000, rate=100_000):
+    bit = rate // baud
+    samples = [1] * bit
+    for byte in text:
+        samples += [0] * bit
+        for k in range(8):
+            samples += [(byte >> k) & 1] * bit
+        samples += [1] * bit
+    samples += [1] * bit
+    v = __import__("numpy").array(samples)
+    return __import__("numpy").arange(len(v)) / rate, v
+
+
+class TestFrontC(unittest.TestCase):
+    def test_uart_spi_i2c_onewire_can(self):
+        import numpy as np
+        from openhantek_mcp import decoders as dec
+        t, v = _uart_signal()
+        tx = dec.decode_uart(t, v, baud=1000)
+        self.assertEqual([x["value"] for x in tx], [72, 105, 33])
+
+        # SPI mode 0, MOSI=0xA5, CS active low
+        clk, mosi, cs = [0], [0], [1]
+        for k in range(7, -1, -1):
+            bit = (0xA5 >> k) & 1
+            clk += [0, 1]; mosi += [bit, bit]; cs += [0, 0]
+        clk += [0]; mosi += [0]; cs += [1]
+        tx = dec.decode_spi(np.arange(len(clk)) / 1e6, np.array(clk),
+                            np.array(mosi), None, np.array(cs), mode=0)
+        self.assertEqual(tx[0]["mosi"], 0xA5)
+
+        # I2C write 0x42 to address 0x27, ACKs
+        scl, sda = [1, 1], [1, 0]  # START
+        for byte in (0x27 << 1, 0x42):
+            for k in range(7, -1, -1):
+                scl += [0, 1]; sda += [(byte >> k) & 1] * 2
+            scl += [0, 1]; sda += [0, 0]  # ACK
+        scl += [0, 1, 1]; sda += [0, 0, 1]  # STOP
+        tx = dec.decode_i2c(np.arange(len(scl)) / 1e6, np.array(scl), np.array(sda))
+        self.assertEqual(tx[0]["address"], 0x27)
+        self.assertEqual(tx[0]["data"], [0x42])
+        self.assertEqual(tx[0]["acks"], [True, True])
+
+        # 1-Wire reset + presence + byte 0xCC, 1 us/sample
+        v = [1] * 10 + [0] * 480 + [1] * 30 + [0] * 100 + [1] * 50
+        for k in range(8):
+            low = 6 if (0xCC >> k) & 1 else 60
+            v += [0] * low + [1] * 70
+        tx = dec.decode_onewire(np.arange(len(v)) / 1e6, np.array(v))
+        kinds = [x["type"] for x in tx]
+        self.assertIn("onewire_reset", kinds)
+        self.assertIn("onewire_presence", kinds)
+        self.assertEqual([x["value"] for x in tx if x["type"] == "onewire_byte"], [0xCC])
+
+        # CAN classic frame id=0x123 data=[0xDE,0xAD], 10 samples/bit
+        bits = [0] + [(0x123 >> k) & 1 for k in range(10, -1, -1)] + [0, 0, 0]
+        bits += [(2 >> k) & 1 for k in range(3, -1, -1)]
+        for byte in (0xDE, 0xAD):
+            bits += [(byte >> k) & 1 for k in range(7, -1, -1)]
+        bits += [0] * 15 + [1] * 12  # CRC+delim+ACK+EOF (not verified)
+        stuffed, run, last = [], 0, None
+        for b in bits[:19 + 16 + 15]:
+            stuffed.append(b)
+            run = run + 1 if b == last else 1
+            last = b
+            if run == 5:
+                stuffed.append(1 - b); run, last = 0, None
+        stuffed += [1] * 12
+        v = np.repeat(np.array([1] * 5 + stuffed), 10)
+        tx = dec.decode_can(np.arange(len(v)) / 5e6, v, baud=500_000)
+        self.assertEqual(tx[0]["id"], 0x123)
+        self.assertEqual(tx[0]["data"], [0xDE, 0xAD])
+
+    def test_logic_names_pattern_vcd_decode_tool(self):
+        tmp = tempfile.TemporaryDirectory()
+        dev = DeviceManager(backend="simulator", capture_dir=tmp.name)
+        dev.set_logic(channels=[0, 1, 8], channel_names={"0": "TX", "1": "RX"},
+                      trigger_pattern={"0": "rising", "1": "high"},
+                      record_length=5000)
+        result = dev.capture(kind="logic")
+        self.assertEqual(result["measurements"]["d0"]["name"], "TX")
+        vcd = Path(result["meta"]["vcd"]).read_text()
+        self.assertIn("TX", vcd)
+        self.assertIn("$timescale", vcd)
+        out = dev.decode("uart", {"tx": 8}, {"baud": 1000})
+        self.assertEqual(out["protocol"], "uart")
+        tmp.cleanup()

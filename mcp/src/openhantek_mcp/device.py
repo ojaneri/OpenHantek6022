@@ -27,7 +27,9 @@ import numpy as np
 from . import doctor as doctor_mod
 from . import measurements as meas
 from . import render, simulator
+from . import decoders as decoders_mod
 from .profiles import ProfileStore
+from .vcd import write_vcd
 from .config import LogicConfig, ScopeConfig
 
 BACKENDS = ("simulator", "sigrok", "hantek6022")
@@ -206,11 +208,17 @@ class DeviceManager:
             png = render.render_scope(self.scope, data, str(out_dir / "screen.png"), m)
         else:
             data, meta = self._acquire_logic(out_dir)
-            m = {f"d{c}": {"transitions": int(np.sum(np.diff(data[f'd{c}'].astype(int)) != 0)),
+            names = {int(k): v for k, v in (self.logic.channel_names or {}).items()}
+            m = {f"d{c}": {"name": names.get(c, f"D{c}"),
+                           "transitions": int(np.sum(np.diff(data[f'd{c}'].astype(int)) != 0)),
                            "duty_cycle": float(np.mean(data[f"d{c}"]))}
                  for c in self.logic.channels if f"d{c}" in data}
             config = self.logic.to_dict()
             png = render.render_logic(self.logic, data, str(out_dir / "screen.png"))
+            meta["vcd"] = write_vcd(
+                out_dir / "logic.vcd", data["time_s"],
+                {c: data[f"d{c}"] for c in self.logic.channels if f"d{c}" in data},
+                names=names, sample_rate=self.logic.sample_rate)
         csv_path = out_dir / ("waveform.csv" if kind == "scope" else "logic.csv")
         self._write_csv(csv_path, data)
         summary = {
@@ -315,15 +323,28 @@ class DeviceManager:
             return simulator.simulate_logic(cfg), {"source": "simulator"}
         if self.backend != "sigrok":
             raise DeviceError("logic capture needs backend=sigrok (or simulator)")
-        chans = ",".join(f"D{c}" for c in cfg.channels)
+        names = {int(k): v for k, v in (cfg.channel_names or {}).items()}
+        chans = ",".join(f"D{c}={names[c]}" if c in names else f"D{c}"
+                         for c in cfg.channels)
         raw_csv = out_dir / "sigrok-raw.csv"
+        config = f"samplerate={cfg.sample_rate}"
+        if cfg.trigger_channel is not None or cfg.trigger_pattern:
+            # fx2lafw pretrigger is captureratio: percent pre-trigger samples
+            config += f":captureratio={round(cfg.pretrigger_fraction * 100)}"
         args = ["--driver", "fx2lafw", "--channels", chans,
-                "--config", f"samplerate={cfg.sample_rate}",
+                "--config", config,
                 "--samples", str(cfg.record_length),
-                "--output-format", "csv", "--output-file", str(raw_csv)]
-        if cfg.trigger_channel is not None:
-            edge = {"rising": "r", "falling": "f", "high": "1", "low": "0"}[cfg.trigger_edge]
-            args += ["--triggers", f"D{cfg.trigger_channel}={edge}"]
+                "--output-format", "csv:header=false:label=off",
+                "--output-file", str(raw_csv)]
+        edge_map = {"rising": "r", "falling": "f", "high": "1", "low": "0",
+                    "either": "e"}
+        pattern = {int(k): v for k, v in (cfg.trigger_pattern or {}).items()}
+        if pattern:
+            args += ["--triggers", ",".join(
+                f"D{ch}={edge_map[cond]}" for ch, cond in sorted(pattern.items()))]
+        elif cfg.trigger_channel is not None:
+            args += ["--triggers",
+                     f"D{cfg.trigger_channel}={edge_map[cfg.trigger_edge]}"]
         proc = self._run_sigrok(args, timeout=max(60.0, cfg.record_length / cfg.sample_rate + 30))
         if proc.returncode != 0 or not raw_csv.exists():
             raise DeviceError(
@@ -449,6 +470,36 @@ class DeviceManager:
     def doctor(self) -> dict:
         return doctor_mod.diagnose(self.sigrok_cli, self.backend)
 
+
+
+    def decode(self, protocol: str, mapping: dict, params: dict | None = None) -> dict:
+        """Decode a protocol (uart/spi/i2c/can/onewire) from the last logic
+        capture (capturing first if needed). Writes transactions JSON+CSV
+        next to the capture and returns them."""
+        if self.last_capture is None or self.last_capture["kind"] != "logic":
+            self.capture(kind="logic")
+        csv_path = Path(self.last_capture["files"]["csv"])
+        data = np.genfromtxt(csv_path, delimiter=",", names=True)
+        channels = {}
+        for name in data.dtype.names:
+            if name.startswith("d") and name[1:].isdigit():
+                channels[int(name[1:])] = np.atleast_1d(data[name]).astype(int)
+        transactions = decoders_mod.decode(
+            protocol, np.atleast_1d(data["time_s"]), channels,
+            {k: int(v) for k, v in mapping.items()}, params or {})
+        out_json = csv_path.parent / f"decode-{protocol}.json"
+        out_csv = csv_path.parent / f"decode-{protocol}.csv"
+        out_json.write_text(json.dumps(transactions, indent=2, default=str))
+        keys = sorted({k for tx in transactions for k in tx})
+        with out_csv.open("w", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=keys)
+            writer.writeheader()
+            for tx in transactions:
+                writer.writerow({k: tx.get(k) for k in keys})
+        return {"protocol": protocol, "capture_id": self.last_capture["id"],
+                "count": len(transactions), "transactions": transactions,
+                "files": {"json": str(out_json.resolve()),
+                          "csv": str(out_csv.resolve())}}
 
     # -- trend (long acquisition statistics) -----------------------------
     def trend_capture(self, duration_s: float = 60.0, window_s: float = 1.0,

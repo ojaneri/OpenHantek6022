@@ -138,6 +138,9 @@ class LogicConfig:
     trigger_channel: int | None = None
     trigger_edge: str = "rising"  # rising | falling | high | low
     pretrigger_fraction: float = 0.1
+    channel_names: dict = field(default_factory=dict)  # {0: "TX", 1: "RX"}
+    # multi-channel trigger pattern, e.g. {"0": "rising", "1": "high"}
+    trigger_pattern: dict = field(default_factory=dict)
 
     def validate(self) -> None:
         if not 1_000 <= self.sample_rate <= 24_000_000:
@@ -152,6 +155,13 @@ class LogicConfig:
             raise ValueError("logic trigger_edge must be rising, falling, high or low")
         if not 0.0 <= self.pretrigger_fraction <= 0.9:
             raise ValueError("logic pretrigger_fraction must be between 0 and 0.9")
+        for ch, name in (self.channel_names or {}).items():
+            if not 0 <= int(ch) <= 15 or not str(name).strip():
+                raise ValueError("logic channel_names keys must be 0..15 with a name")
+        for ch, cond in (self.trigger_pattern or {}).items():
+            if not 0 <= int(ch) <= 15 or cond not in ("rising", "falling", "high", "low", "either"):
+                raise ValueError("logic trigger_pattern: channel 0..15 -> "
+                                 "rising|falling|high|low|either")
 
     def to_dict(self) -> dict:
         return asdict(self)

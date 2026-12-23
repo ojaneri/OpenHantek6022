@@ -81,7 +81,8 @@ def render_logic(cfg: LogicConfig, data: dict[str, np.ndarray], path: str,
         ax.step(t, data[f"d{ch}"], where="post", color="#7ee787", lw=1.0)
         ax.set_ylim(-0.25, 1.35)
         ax.set_yticks([0, 1])
-        ax.set_ylabel(f"D{ch}", color="#c9d1d9", fontsize=8, rotation=0, labelpad=22)
+        names = {int(k): v for k, v in (cfg.channel_names or {}).items()}
+        ax.set_ylabel(names.get(ch, f"D{ch}"), color="#c9d1d9", fontsize=8, rotation=0, labelpad=30)
         ax.tick_params(colors="#c9d1d9", labelsize=7)
         ax.grid(True, axis="x", color="#2a333f", lw=0.5)
         for spine in ax.spines.values():

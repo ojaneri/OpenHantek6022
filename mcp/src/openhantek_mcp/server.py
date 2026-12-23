@@ -112,9 +112,13 @@ def set_cal_output(frequency_hz: float) -> str:
 def set_logic(sample_rate: int | None = None, channels: list[int] | None = None,
               record_length: int | None = None, trigger_channel: int | None = None,
               trigger_edge: str | None = None,
-              pretrigger_fraction: float | None = None) -> str:
+              pretrigger_fraction: float | None = None,
+              channel_names: dict | None = None,
+              trigger_pattern: dict | None = None) -> str:
     """Logic analyzer config: sample rate up to 24 MS/s, channels subset of
-    0..15, record length, optional trigger channel/edge."""
+    0..15, record length, trigger channel/edge or multi-channel
+    trigger_pattern ({"0":"rising","1":"high"}), pretrigger fraction, and
+    channel_names ({"0":"TX","1":"RX"})."""
     kw = {k: v for k, v in locals().items() if v is not None}
     return _json(dev.set_logic(**kw))
 
@@ -263,6 +267,18 @@ def trend_capture(duration_s: float = 60.0, window_s: float = 1.0,
     frequency) streamed to CSV; flat memory for long experiments."""
     return _json(dev.trend_capture(duration_s=duration_s, window_s=window_s,
                                    label=label))
+
+
+
+@mcp.tool()
+def decode(protocol: str, mapping_json: str, params_json: str = "{}") -> str:
+    """Decode uart/spi/i2c/can/onewire from the last logic capture.
+    mapping_json maps signal roles to channel numbers, e.g. uart
+    {"tx":0}, spi {"clk":0,"mosi":1,"miso":2,"cs":3}, i2c
+    {"scl":0,"sda":1}. params_json e.g. {"baud":115200} or {"mode":0}.
+    Returns transactions and writes decode-<protocol>.json/.csv."""
+    return _json(dev.decode(protocol, json.loads(mapping_json),
+                            json.loads(params_json)))
 
 
 
