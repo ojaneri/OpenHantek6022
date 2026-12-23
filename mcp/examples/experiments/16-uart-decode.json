@@ -1,0 +1,46 @@
+{
+  "meta": {
+    "id": "16-uart-decode",
+    "title": "UART decode (logic)",
+    "purpose": "Capture a UART line with the logic analyzer and decode bytes; also verify real baud from bit width in the CSV.",
+    "wiring": "H/P switch to P (logic), D0 = TX, GND common. 3.3/5 V logic only. Set baud in decode params to your UART setting.",
+    "safety": "Logic inputs are not 5 V-tolerant on every clone: check levels, never mains-referenced signals. Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node.",
+    "expected_results": "decode-uart.json/.csv with bytes/ASCII; framing_ok true. Wrong baud shows as garbage/framing errors.",
+    "simulator_runnable": false,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_logic": {
+        "sample_rate": 4000000,
+        "channels": [
+          0
+        ],
+        "channel_names": {
+          "0": "TX"
+        },
+        "record_length": 400000,
+        "trigger_channel": 0,
+        "trigger_edge": "falling",
+        "pretrigger_fraction": 0.1
+      }
+    },
+    {
+      "capture": {
+        "kind": "logic",
+        "label": "uart"
+      }
+    },
+    {
+      "decode": {
+        "protocol": "uart",
+        "mapping": {
+          "tx": 0
+        },
+        "params": {
+          "baud": 115200
+        }
+      }
+    }
+  ]
+}

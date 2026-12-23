@@ -1,0 +1,45 @@
+{
+  "meta": {
+    "id": "15-solar-panel-iv",
+    "title": "Solar panel I-V curve",
+    "purpose": "Trace panel I-V by stepping the load manually: for each load setting (resistor decade / electronic load / MPPT off), run one capture and record V (CH1) and I (CH2 shunt). Steps below capture one point; repeat the run per load point with a new label, then plot V vs I from the captures.",
+    "wiring": "Panel -> load, CH1 across panel, CH2 across shunt in series. Steady irradiance; note temperature/irradiance per point.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node. Panel voltage must stay within probe range; cover panel while rewiring.",
+    "expected_results": "Points from Voc (I=0) to Isc (V~0); knee = max power point. Fill factor from Voc*Isc vs Pmax.",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 5.0,
+        "probe_attenuation": 10
+      }
+    },
+    {
+      "set_channel": {
+        "channel": "ch2",
+        "enabled": true,
+        "volts_per_div": 0.1,
+        "probe_attenuation": 1
+      }
+    },
+    {
+      "set_scope": {
+        "sample_rate": 100000,
+        "record_length": 20000
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "iv-point-EDIT-LOAD"
+      }
+    },
+    {
+      "measure": {}
+    }
+  ]
+}

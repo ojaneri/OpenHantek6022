@@ -1,0 +1,45 @@
+{
+  "meta": {
+    "id": "10-motor-pwm-backemf",
+    "title": "DC motor PWM + back-EMF",
+    "purpose": "Look at motor terminal voltage under PWM drive: ripple, freewheel behavior and back-EMF during off-time (proportional to speed).",
+    "wiring": "CH1 across motor terminals via 10x probe (low-voltage H-bridge, ground at bridge ground), CH2 optional shunt for current (template 04).",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node. Inductive spikes: confirm Vmax stays in range; keep probe ground short.",
+    "expected_results": "PWM waveform with back-EMF plateau in off-time; current ripple from shunt; spike amplitude tells you about freewheel/snubber health.",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 2.0,
+        "probe_attenuation": 10
+      }
+    },
+    {
+      "set_scope": {
+        "sample_rate": 5000000,
+        "record_length": 100000
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 2.0,
+        "edge": "rising",
+        "mode": "auto"
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "motor"
+      }
+    },
+    {
+      "measure": {}
+    }
+  ]
+}

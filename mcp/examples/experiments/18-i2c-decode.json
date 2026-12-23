@@ -1,0 +1,49 @@
+{
+  "meta": {
+    "id": "18-i2c-decode",
+    "title": "I2C decode (logic)",
+    "purpose": "Capture I2C (SCL/SDA) and decode address, R/W, data and ACK/NACK; check rise times/pull-ups in the analog view if needed.",
+    "wiring": "H/P switch to P. D0=SCL D1=SDA, common GND. Bus voltage 3.3/5 V with pull-ups as in circuit.",
+    "safety": "Logic levels only. Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node.",
+    "expected_results": "decode-i2c.json transactions; NACK on address = device absent/wrong address; slow edges = pull-up too weak for bus capacitance.",
+    "simulator_runnable": false,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_logic": {
+        "sample_rate": 4000000,
+        "channels": [
+          0,
+          1
+        ],
+        "channel_names": {
+          "0": "SCL",
+          "1": "SDA"
+        },
+        "record_length": 400000,
+        "trigger_pattern": {
+          "1": "falling",
+          "0": "high"
+        },
+        "pretrigger_fraction": 0.05
+      }
+    },
+    {
+      "capture": {
+        "kind": "logic",
+        "label": "i2c"
+      }
+    },
+    {
+      "decode": {
+        "protocol": "i2c",
+        "mapping": {
+          "scl": 0,
+          "sda": 1
+        },
+        "params": {}
+      }
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "meta": {
+    "id": "12-crystal-oscillator",
+    "title": "Crystal oscillator check",
+    "purpose": "Verify a crystal/oscillator output frequency, amplitude and startup envelope. Prefer probing the buffered output/clock pin, not the crystal pins (probe capacitance detunes/stops it).",
+    "wiring": "CH1 10x probe on clock output, shortest ground. For startup, trigger single and power-cycle the board.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node.",
+    "expected_results": "Frequency within ppm of nominal (scope timebase limits absolute accuracy), amplitude near logic levels, startup ramp in single capture.",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 1.0,
+        "probe_attenuation": 10
+      }
+    },
+    {
+      "set_scope": {
+        "sample_rate": 30000000,
+        "record_length": 50000
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 1.65,
+        "edge": "rising",
+        "mode": "auto"
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "xtal"
+      }
+    },
+    {
+      "measure": {}
+    }
+  ]
+}

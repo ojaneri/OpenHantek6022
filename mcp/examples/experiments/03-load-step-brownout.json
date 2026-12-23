@@ -1,0 +1,48 @@
+{
+  "meta": {
+    "id": "03-load-step-brownout",
+    "title": "Load step / brownout (ESP32-style)",
+    "purpose": "Catch the supply dip when a load steps on (Wi-Fi TX burst, motor start) with a single triggered capture.",
+    "wiring": "CH1 on the 3.3/5 V rail at the load, 10x probe, short ground. Trigger falling at ~90% of nominal rail; then provoke the load step.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node.",
+    "expected_results": "Single capture shows dip depth/duration; assert checks the rail stays above your brownout threshold (edit it).",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 1.0,
+        "probe_attenuation": 10
+      }
+    },
+    {
+      "set_scope": {
+        "sample_rate": 1000000,
+        "record_length": 100000
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 3.0,
+        "edge": "falling",
+        "mode": "single"
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "brownout"
+      }
+    },
+    {
+      "assert": {
+        "measurement": "ch1.vmin",
+        "min": 2.7
+      }
+    }
+  ]
+}

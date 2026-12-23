@@ -1,0 +1,53 @@
+{
+  "meta": {
+    "id": "04-current-shunt-power",
+    "title": "Current via shunt + power",
+    "purpose": "Measure load current with a shunt resistor and compute power/energy. I = V_shunt / R_shunt; P = V_load * I. Example: 0.1 ohm shunt, 50 mV on CH2 = 0.5 A; at 5 V load that is 2.5 W.",
+    "wiring": "CH1 across the load (voltage), CH2 across a low-side shunt (e.g. 0.1 ohm, Kelvin sense if possible). Both grounds at the same low-side point.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node. Shunt dissipates I^2*R: check its power rating. Low-side only, so probe grounds stay at circuit ground.",
+    "expected_results": "CH2 mean/RMS converts to current via I=V/R; multiply by CH1 mean for average power; integrate over a trend capture for energy (Wh = P_avg * hours).",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 2.0,
+        "probe_attenuation": 10
+      }
+    },
+    {
+      "set_channel": {
+        "channel": "ch2",
+        "enabled": true,
+        "volts_per_div": 0.05,
+        "probe_attenuation": 1
+      }
+    },
+    {
+      "set_scope": {
+        "sample_rate": 1000000,
+        "record_length": 50000
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 1.0,
+        "edge": "rising",
+        "mode": "auto"
+      }
+    },
+    {
+      "capture": {
+        "kind": "scope",
+        "label": "shunt"
+      }
+    },
+    {
+      "measure": {}
+    }
+  ]
+}

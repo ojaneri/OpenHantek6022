@@ -1,0 +1,64 @@
+{
+  "meta": {
+    "id": "07-rc-filter-bode",
+    "title": "RC filter Bode sweep (cal output)",
+    "purpose": "Sweep the cal output 32 Hz-100 kHz through an RC low-pass and record gain/phase per frequency. Note: the cal output is a square wave, so harmonics ride along; use the fundamental (measure/spectrum) and treat high-frequency points with care.",
+    "wiring": "Cal output -> R -> node -> C -> GND. CH1 at filter input, CH2 at output node. Choose R/C so fc=1/(2piRC) is inside 100 Hz-50 kHz.",
+    "safety": "Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node.",
+    "expected_results": "CH2/CH1 Vpp ratio falls -20 dB/decade past fc; phase lag approaches -90 deg. Compute gain from the sweep captures in the report/CSV.",
+    "simulator_runnable": true,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_channel": {
+        "channel": "ch1",
+        "enabled": true,
+        "volts_per_div": 1.0,
+        "probe_attenuation": 1
+      }
+    },
+    {
+      "set_channel": {
+        "channel": "ch2",
+        "enabled": true,
+        "volts_per_div": 0.5,
+        "probe_attenuation": 1
+      }
+    },
+    {
+      "set_trigger": {
+        "source": "ch1",
+        "level_v": 1.0,
+        "edge": "rising",
+        "mode": "auto"
+      }
+    },
+    {
+      "sweep": {
+        "parameter": "cal_output_hz",
+        "values": [
+          32,
+          100,
+          320,
+          1000,
+          3200,
+          10000,
+          32000,
+          100000
+        ],
+        "steps": [
+          {
+            "wait_s": 0.2
+          },
+          {
+            "capture": {
+              "kind": "scope",
+              "label": "bode"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

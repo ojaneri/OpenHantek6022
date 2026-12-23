@@ -1,0 +1,55 @@
+{
+  "meta": {
+    "id": "17-spi-decode",
+    "title": "SPI decode (logic)",
+    "purpose": "Capture SPI (CLK/MOSI/MISO/CS) and decode words; check mode (CPOL/CPHA) and timing.",
+    "wiring": "H/P switch to P. D0=CLK D1=MOSI D2=MISO D3=CS, common GND, logic levels only.",
+    "safety": "Logic levels only. Direct input limit is +-5 V at the BNC (~+-50 V with a 10x probe). Probe ground = USB/PC ground: never clip it to mains, a floating high side, or a bridge node.",
+    "expected_results": "decode-spi.json with MOSI/MISO words per CS frame. Wrong mode shifts bits by one.",
+    "simulator_runnable": false,
+    "hardware_validated": false
+  },
+  "steps": [
+    {
+      "set_logic": {
+        "sample_rate": 24000000,
+        "channels": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "channel_names": {
+          "0": "CLK",
+          "1": "MOSI",
+          "2": "MISO",
+          "3": "CS"
+        },
+        "record_length": 1000000,
+        "trigger_channel": 3,
+        "trigger_edge": "falling",
+        "pretrigger_fraction": 0.05
+      }
+    },
+    {
+      "capture": {
+        "kind": "logic",
+        "label": "spi"
+      }
+    },
+    {
+      "decode": {
+        "protocol": "spi",
+        "mapping": {
+          "clk": 0,
+          "mosi": 1,
+          "miso": 2,
+          "cs": 3
+        },
+        "params": {
+          "mode": 0
+        }
+      }
+    }
+  ]
+}
