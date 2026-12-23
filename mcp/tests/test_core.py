@@ -371,3 +371,84 @@ class TestSigrokMock(unittest.TestCase):
         self.assertIn("D0=r,D1=1", joined)
         self.assertIn("D0=TX", joined)
         tmp.cleanup()
+
+
+class TestExperimentTemplates(unittest.TestCase):
+    KNOWN_STEPS = {"set_scope", "set_channel", "set_trigger", "set_logic",
+                   "capture", "measure", "wait_s", "start", "stop", "repeat",
+                   "sweep", "assert", "trend", "autoset", "decode"}
+
+    def _templates(self):
+        root = Path(__file__).resolve().parents[1] / "examples" / "experiments"
+        return sorted(root.glob("*.json"))
+
+    def _check_steps(self, steps):
+        for step in steps:
+            kind = next(k for k in step if k != "steps")
+            self.assertLessEqual(len(step), 2, step)
+            self.assertIn(kind, self.KNOWN_STEPS)
+            if kind == "repeat":
+                self._check_steps(step["repeat"]["steps"] if isinstance(
+                    step["repeat"], dict) else step.get("steps", []))
+            if kind == "sweep":
+                self._check_steps(step["sweep"].get("steps", []))
+
+    def test_all_templates_valid(self):
+        import json as _json
+        files = self._templates()
+        self.assertEqual(len(files), 20)
+        for f in files:
+            tpl = _json.loads(f.read_text())
+            meta = tpl["meta"]
+            for field in ("id", "title", "purpose", "wiring", "safety",
+                          "expected_results"):
+                self.assertTrue(meta.get(field), f"{f.name}: meta.{field}")
+            self.assertFalse(meta["hardware_validated"])
+            self._check_steps(tpl["steps"])
+
+    def test_simulator_runnable_templates_execute(self):
+        import json as _json
+        for f in self._templates():
+            tpl = _json.loads(f.read_text())
+            if not tpl["meta"].get("simulator_runnable"):
+                continue
+            tmp = tempfile.TemporaryDirectory()
+            dev = DeviceManager(backend="simulator", capture_dir=tmp.name)
+            # keep the sweep's waits and record sizes test-friendly
+            manifest = dev.experiment_run(tpl)
+            self.assertIn("passed", manifest, f.name)
+            self.assertTrue(Path(manifest["report_file"]).exists(), f.name)
+            tmp.cleanup()
+
+
+class TestThemesAndSpectrumPng(unittest.TestCase):
+    def test_themes_render_and_default_dark(self):
+        from openhantek_mcp import render
+        tmp = tempfile.TemporaryDirectory()
+        dev = DeviceManager(backend="simulator", capture_dir=tmp.name)
+        self.assertEqual(dev.theme, "dark")  # default unchanged
+        self.assertEqual(render.THEMES["dark"]["bg"], "#101418")
+        self.assertEqual(render.THEMES["dark"]["ch1"], "#ffd23f")
+        for theme in sorted(render.THEMES):
+            result = dev.capture(kind="scope", label=theme, theme=theme)
+            png = Path(result["files"]["png"])
+            self.assertTrue(png.exists(), theme)
+            self.assertEqual(png.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(result["theme"], theme)
+        with self.assertRaises(ValueError):
+            dev.set_theme("neon")
+        dev.set_theme("light")
+        self.assertEqual(dev.capture(kind="logic")["theme"], "light")
+        tmp.cleanup()
+
+    def test_spectrum_png_and_peak(self):
+        tmp = tempfile.TemporaryDirectory()
+        dev = DeviceManager(backend="simulator", capture_dir=tmp.name)
+        dev.capture(kind="scope")
+        spec = dev.spectrum("ch1", theme="classic")
+        self.assertAlmostEqual(spec["dominant_frequency_hz"], 1000.0, delta=60)
+        png = Path(spec["png"])
+        self.assertTrue(png.exists())
+        self.assertEqual(png.name, "spectrum-ch1.png")
+        self.assertEqual(png.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+        tmp.cleanup()

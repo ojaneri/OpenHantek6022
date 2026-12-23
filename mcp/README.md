@@ -69,7 +69,7 @@ PowerShell (installs nothing, changes no drivers).
 | Device | `device_status`, `device_connect`, `device_disconnect`, `device_scan`, `doctor` |
 | Config | `get_config`, `set_channel`, `set_timebase`, `set_trigger`, `set_cal_output`, `set_logic`, `profile_save`, `profile_load`, `profile_list` |
 | Acquisition | `acquisition_start`, `acquisition_stop`, `acquisition_single`, `wait_trigger`, `force_trigger`, `autoset` |
-| Results | `capture`, `capture_image` (PNG inline), `measure`, `spectrum`, `get_waveform_preview`, `list_captures`, `decode` |
+| Results | `capture`, `capture_image` (PNG inline), `measure`, `spectrum`, `spectrum_image` (PNG inline), `get_waveform_preview`, `list_captures`, `decode`, `set_theme` |
 | Automation | `experiment_run` (steps/sweep/assert → manifest + Markdown report), `trend_capture` |
 | Calibration | `calibration_status`, `calibration_load`, `calibrate_offset`, `write_eeprom` (guarded) |
 
@@ -93,7 +93,7 @@ Environment: `OPENHANTEK_MCP_BACKEND`, `OPENHANTEK_MCP_CAPTURE_DIR`,
 ## Status / honest validation notes
 
 Implemented and tested **without hardware** (simulator, fake USB
-transport, mocked sigrok-cli; CI on Linux + Windows): all 33 tools,
+transport, mocked sigrok-cli; CI on Linux + Windows): all 35 tools,
 config validation, capture CSV/PNG/JSON/VCD, measurements, spectrum,
 autoset/wait/force trigger, profiles, doctor parsers, protocol
 decoders on synthetic signals, experiment sweep/assert/report, trend,
@@ -119,3 +119,15 @@ uv run openhantek-mcp --backend simulator # stdio server
 ```
 
 GPL-3.0-or-later, same as OpenHantek6022.
+
+## Render themes
+
+All PNG renders (scope, logic, spectrum) accept `theme=`: `dark`
+(default), `light` (paper/printing), `classic` (analog phosphor),
+`mono` (B/W publication), `midnight`. Per call:
+`capture_image theme=light`, `spectrum_image theme=mono`; session
+default via `set_theme` or `$OPENHANTEK_MCP_THEME`. Samples generated
+from the simulator live in `docs/themes/` (dark.png, light.png,
+classic.png, mono.png, midnight.png). The `spectrum` tool writes
+`spectrum-<channel>.csv` and `spectrum-<channel>.png` (log-frequency,
+dB relative to the marked dominant peak).

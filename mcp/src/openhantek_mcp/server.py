@@ -151,18 +151,20 @@ def _single_label(label: str) -> dict:
 
 
 @mcp.tool()
-def capture(kind: str = "scope", label: str = "") -> str:
+def capture(kind: str = "scope", label: str = "", theme: str = "") -> str:
     """Capture one record now. kind=scope|logic. Writes waveform.csv /
     logic.csv, screen.png and capture.json under the capture dir; returns
-    config, measurements and file paths."""
-    return _json(dev.capture(kind=kind, label=label))
+    config, measurements and file paths. theme: dark (default), light,
+    classic, mono, midnight."""
+    return _json(dev.capture(kind=kind, label=label, theme=theme))
 
 
 @mcp.tool()
-def capture_image(kind: str = "scope", label: str = ""):
+def capture_image(kind: str = "scope", label: str = "", theme: str = ""):
     """Capture and return the screen image inline (plus the JSON summary),
-    so the agent can literally see the waveform."""
-    result = dev.capture(kind=kind, label=label)
+    so the agent can literally see the waveform. theme: dark (default),
+    light, classic, mono, midnight."""
+    result = dev.capture(kind=kind, label=label, theme=theme)
     return [_json(result), Image(path=result["files"]["png"])]
 
 
@@ -175,10 +177,25 @@ def measure() -> str:
 
 
 @mcp.tool()
-def spectrum(channel: str = "ch1") -> str:
-    """FFT of the last capture: dominant frequency/amplitude, THD, and a
-    spectrum CSV (frequency_hz, amplitude_v)."""
-    return _json(dev.spectrum(channel))
+def spectrum(channel: str = "ch1", theme: str = "") -> str:
+    """FFT of the last capture: dominant frequency/amplitude, THD, a
+    spectrum CSV (frequency_hz, amplitude_v) and spectrum-<channel>.png
+    (log-frequency, dB, peak marked). theme as in capture."""
+    return _json(dev.spectrum(channel, theme=theme))
+
+
+@mcp.tool()
+def spectrum_image(channel: str = "ch1", theme: str = ""):
+    """FFT spectrum PNG returned inline (plus the JSON summary)."""
+    result = dev.spectrum(channel, theme=theme)
+    return [_json(result), Image(path=result["png"])]
+
+
+@mcp.tool()
+def set_theme(theme: str) -> str:
+    """Set the session default render theme: dark (default), light,
+    classic, mono, midnight. Per-call theme= overrides it."""
+    return _json(dev.set_theme(theme))
 
 
 @mcp.tool()
