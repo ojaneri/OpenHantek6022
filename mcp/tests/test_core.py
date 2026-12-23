@@ -313,3 +313,61 @@ class TestFrontB(unittest.TestCase):
         self.assertIn("ch1/1000mV", out["measured_offset_counts"])
         self.assertTrue(Path(out["ini_written"]).exists())
         tmp.cleanup()
+
+
+class TestSigrokMock(unittest.TestCase):
+    """Drive the sigrok backend with a fake sigrok-cli executable."""
+
+    def _fake_cli(self, tmp: str) -> str:
+        import os
+        import stat
+        import sys
+        script = Path(tmp) / "fake_sigrok.py"
+        script.write_text(
+            "import json, sys\n"
+            "args = sys.argv[1:]\n"
+            f"open({str(Path(tmp) / 'args.json')!r}, 'a').write(json.dumps(args) + '\\n')\n"
+            "if '--scan' in args:\n"
+            "    print('fx2lafw - sigrok FX2 LA (16ch) with 16 channels')\n"
+            "    raise SystemExit(0)\n"
+            "out = args[args.index('--output-file') + 1]\n"
+            "samples = int(args[args.index('--samples') + 1])\n"
+            "logic = 'fx2lafw' in args\n"
+            "with open(out, 'w') as fh:\n"
+            "    fh.write('; fake sigrok comment\\n')\n"
+            "    for i in range(samples):\n"
+            "        fh.write('1,0\\n' if logic else '0.5,-0.5\\n')\n")
+        if sys.platform == "win32":
+            bat = Path(tmp) / "fake-sigrok-cli.bat"
+            bat.write_text(f'@"{sys.executable}" "{script}" %*\r\n')
+            return str(bat)
+        exe = Path(tmp) / "fake-sigrok-cli"
+        exe.write_text(f"#!{sys.executable}\n" + script.read_text())
+        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+        return str(exe)
+
+    def test_scope_and_logic_via_mock(self):
+        import json as _json
+        tmp = tempfile.TemporaryDirectory()
+        cli = self._fake_cli(tmp.name)
+        dev = DeviceManager(backend="sigrok", capture_dir=tmp.name,
+                            sigrok_cli=cli)
+        dev.connect()
+        dev.set_channel("ch2", enabled=True, volts_per_div=0.1)
+        result = dev.capture(kind="scope")
+        self.assertGreater(result["samples"], 1000)
+        dev.set_logic(channels=[0, 1], channel_names={"0": "TX"},
+                      trigger_pattern={"0": "rising", "1": "high"},
+                      pretrigger_fraction=0.25, record_length=2000)
+        logic = dev.capture(kind="logic")
+        self.assertEqual(logic["samples"], 2000)
+        calls = [_json.loads(line)
+                 for line in (Path(tmp.name) / "args.json").read_text().splitlines()]
+        scope_call = next(c for c in calls if "hantek-6xxx" in c)
+        self.assertIn("channel_group=CH2:vdiv=100mV", scope_call)
+        logic_call = next(c for c in calls if "fx2lafw" in c)
+        joined = " ".join(logic_call)
+        self.assertIn("captureratio=25", joined)
+        self.assertIn("D0=r,D1=1", joined)
+        self.assertIn("D0=TX", joined)
+        tmp.cleanup()

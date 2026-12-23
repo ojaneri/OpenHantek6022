@@ -8,13 +8,23 @@ the **Hantek 6022BL** (and 6022BE): automate experiments from any MCP client
 - **Oscilloscope** (H position of the H/P switch): 2 channels, configure
   V/div, probe attenuation, coupling, sample rate, time/div, trigger
   (source/level/edge/mode/position), cal-output frequency; start / stop /
-  single; automatic measurements (Vpp, Vmax/min, DC, AC, RMS, frequency,
-  period, duty cycle, rise/fall, phase); FFT spectrum + THD.
+  single, `wait_trigger`/`force_trigger`, `autoset`; automatic measurements
+  (Vpp, Vmax/min, DC, AC, RMS, frequency, period, duty cycle, rise/fall,
+  phase, clipping/overrange warnings); FFT spectrum + THD; downsampled
+  waveform preview as JSON; named configuration profiles.
 - **Logic analyzer** (P position, 6022BL only): 16 channels up to 24 MS/s,
-  channel selection, trigger channel/edge, CSV + waveform PNG, per-channel
-  transition counts and duty cycle.
-- **Experiments**: declarative step sequences (configure → capture → measure,
-  with repeats) producing a manifest JSON next to the captures.
+  channel names, multi-channel trigger pattern, pretrigger, CSV + VCD +
+  waveform PNG, and pure-Python **protocol decoders** (UART, SPI, I2C,
+  CAN, 1-Wire) returning transactions as JSON/CSV.
+- **Experiments**: declarative step sequences (configure → capture →
+  measure, repeats, parameter **sweeps**, pass/fail **asserts**) producing
+  a manifest JSON and a Markdown report; **trend** capture for long runs
+  (per-window statistics streamed to CSV, flat memory). Ready-made
+  research templates live in `examples/experiments/`.
+- **Calibration**: reads the OpenHantek `.ini` (offset/gain per channel and
+  V/div), guided offset calibration, guarded EEPROM write.
+- **Doctor**: one-call diagnosis (sigrok-cli, USB IDs, H/P switch
+  position, logic channel count, next steps).
 - **Simulator backend** (default): deterministic synthetic signals, so every
   tool can be dry-run/tested with no hardware attached.
 
@@ -47,45 +57,64 @@ probe attenuation.
    Any other MCP client takes the same `command`/`args` stdio shape.
    For a dry-run without hardware, drop `--backend sigrok` (simulator).
 
-Verify: `claude mcp list`, then ask the agent for `device_status`,
-`device_scan`, a `capture`, and `capture_image`.
+Verify: `claude mcp list`, then ask the agent for `doctor`,
+`device_status`, a `capture`, and `capture_image`. On Windows,
+`scripts/check-windows.ps1` runs the same checks read-only from
+PowerShell (installs nothing, changes no drivers).
 
 ## Tools
 
 | Area | Tools |
 |---|---|
-| Device | `device_status`, `device_connect`, `device_disconnect`, `device_scan` |
-| Config | `get_config`, `set_channel`, `set_timebase`, `set_trigger`, `set_cal_output`, `set_logic` |
-| Acquisition | `acquisition_start`, `acquisition_stop`, `acquisition_single` |
-| Results | `capture`, `capture_image` (PNG inline), `measure`, `spectrum`, `list_captures` |
-| Automation | `experiment_run` (JSON step list → manifest) |
+| Device | `device_status`, `device_connect`, `device_disconnect`, `device_scan`, `doctor` |
+| Config | `get_config`, `set_channel`, `set_timebase`, `set_trigger`, `set_cal_output`, `set_logic`, `profile_save`, `profile_load`, `profile_list` |
+| Acquisition | `acquisition_start`, `acquisition_stop`, `acquisition_single`, `wait_trigger`, `force_trigger`, `autoset` |
+| Results | `capture`, `capture_image` (PNG inline), `measure`, `spectrum`, `get_waveform_preview`, `list_captures`, `decode` |
+| Automation | `experiment_run` (steps/sweep/assert → manifest + Markdown report), `trend_capture` |
+| Calibration | `calibration_status`, `calibration_load`, `calibrate_offset`, `write_eeprom` (guarded) |
 
 Each capture writes `captures/<timestamp>-<kind>[-label]/` containing
-`waveform.csv` (`time_s,ch1_v,ch2_v`) or `logic.csv` (`time_s,d0,...`),
-`screen.png`, and `capture.json` (full config + measurements + file paths).
+`waveform.csv` (`time_s,ch1_v,ch2_v`) or `logic.csv` (`time_s,d0,...`)
+plus `logic.vcd`, `screen.png`, and `capture.json` (full config +
+measurements + file paths).
+
+Backends: `simulator` (default), `sigrok` (sigrok-cli: `hantek-6xxx`
+scope with per-channel `vdiv`, `fx2lafw` logic with `captureratio`
+pretrigger), and `hantek6022` (direct USB via libusb:
+`pip install 'openhantek-mcp[usb]'`, Windows also needs libusb-1.0.dll +
+WinUSB; firmware `.hex` from the OpenHantek6022 tree or
+`$OPENHANTEK_MCP_FIRMWARE`).
 
 Environment: `OPENHANTEK_MCP_BACKEND`, `OPENHANTEK_MCP_CAPTURE_DIR`,
 `OPENHANTEK_MCP_SIGROK_CLI`. Transport: stdio by default;
 `--transport streamable-http --host 127.0.0.1 --port 8765` for network use
 (bind beyond localhost only behind your own auth/VPN).
 
-## Status / roadmap
+## Status / honest validation notes
 
-- Phase 1 (this): MCP skeleton, validated config, start/stop/single,
-  simulator, CSV/PNG/JSON, measurements, spectrum, logic capture and
-  experiment runner; real captures through `sigrok-cli`
-  (`hantek-6xxx` scope / `fx2lafw` logic).
-- Phase 2: direct USB scope backend (PyHT6022/libusb, open firmware,
-  OpenHantek calibration `.ini` reuse) so scope captures don't depend on
-  sigrok; validate against OpenHantek6022 on the same signal.
-- Phase 3: protocol decoders for logic captures (UART/SPI/I2C via
-  libsigrokdecode), autoset, offset-calibration helper.
+Implemented and tested **without hardware** (simulator, fake USB
+transport, mocked sigrok-cli; CI on Linux + Windows): all 33 tools,
+config validation, capture CSV/PNG/JSON/VCD, measurements, spectrum,
+autoset/wait/force trigger, profiles, doctor parsers, protocol
+decoders on synthetic signals, experiment sweep/assert/report, trend,
+calibration `.ini` parse/write and count→volt conversion (grounded in
+the upstream C++ source), USB control protocol encoding, sigrok command
+building and CSV parsing.
+
+**Not yet validated on real hardware** (needs a 6022BL on the bench):
+sigrok scope/logic captures end-to-end (exact `vdiv` values accepted by
+`hantek-6xxx`, CSV layout of the installed sigrok-cli), direct USB
+backend (firmware upload + re-enumeration, bulk streaming rates,
+calibration against OpenHantek6022 on the same signal), EEPROM write,
+16-channel fx2lafw firmware swap, and every experiment template in
+`examples/experiments/` (plausible limits, edit before trusting).
 
 ## Develop
 
 ```bash
 cd mcp
-python -m unittest discover -s tests -v   # simulator only, no hardware
+python -m unittest discover -s tests -v   # simulator + mocks, no hardware
+python scripts/smoke_stdio.py             # MCP stdio smoke (needs mcp SDK)
 uv run openhantek-mcp --backend simulator # stdio server
 ```
 
